@@ -75,12 +75,14 @@ itsdangerous==2.2.0
 redis[hiredis]>=4.5
 
 # Тестирование
-pytest==7.4.4
-pytest-asyncio==0.23.3
+# Security: PYSEC-2026-1845 (pytest 7.4.x) — фикс в 9.0.3+
+pytest>=9.0.3
+pytest-asyncio>=0.23.3
 pytest-cov==4.1.0
 
 # Форматирование и линтинг
-black==23.12.1
+# Security: PYSEC-2024-48 (black <24.3.0), PYSEC-2026-2120/2121 (black <26.3.0/26.3.1)
+black>=26.3.1
 isort==5.13.2
 flake8==7.0.0
 mypy==1.8.0
