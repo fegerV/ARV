@@ -16,6 +16,7 @@ import re
 from datetime import datetime
 import time
 
+from app.services.manifest_cache import invalidate_manifest
 from app.services.thumbnail_service import thumbnail_service
 
 # marker_service — ленивый импорт (cv2/numpy), не грузить при старте приложения
@@ -41,7 +42,7 @@ from app.utils.ar_content import (
     validate_photo_file,
 )
 from app.core.storage_providers import get_provider_for_company
-from app.api.deps_authz import require_company_access, ensure_authenticated_user
+from app.api.deps_authz import require_company_access, ensure_authenticated_user, require_permission
 from app.api.routes.auth import get_current_active_user
 from app.models.user import User
 
@@ -602,7 +603,7 @@ async def _create_ar_content(
                 logger.info(
                     "photo_thumbnail_generation_saved",
                     ar_content_id=ar_content.id,
-                    thumbnail_url=thumbnail_url,
+                    thumbnail_url=thumb_url,
                 )
             else:
                 logger.warning("photo_thumbnail_generation_failed", error=thumbnail_result.get("error"))
@@ -646,7 +647,7 @@ async def _create_ar_content(
         # ARCore: marker = photo image (no .mind generation)
         # Analyze quality and enrich metadata for Android app
         try:
-            from app.services.marker_service import image_quality_analyzer
+            from app.services.marker_service import MIN_MARKER_QUALITY_SCORE, image_quality_analyzer
             from app.services.email_transport import send_email
             
             # Calculate quality score and determine status
@@ -706,7 +707,7 @@ async def _create_ar_content(
 <body>
 <h2>Warning: Low Quality AR Marker Detected</h2>
 <p>AR content <strong>{ar_content.order_number}</strong> was created with a marker image that has low quality.</p>
-<p><strong>Quality Score:</strong> {quality_score}/100 (threshold: {image_quality_analyzer.MIN_MARKER_QUALITY_SCORE})</p>
+<p><strong>Quality Score:</strong> {quality_score}/100 (threshold: {MIN_MARKER_QUALITY_SCORE})</p>
 <p><strong>Issue:</strong> {quality_issue_reason or "Unknown"}</p>
 <h3>Image Metrics:</h3>
 <ul>
@@ -821,7 +822,7 @@ async def regenerate_media(
     request: Request,
     ar_content_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Regenerate preview thumbnail and marker for AR content."""
     ar_content = await db.get(ARContent, ar_content_id)
@@ -887,6 +888,7 @@ async def regenerate_media(
             logger.error("marker_save_exception", error=str(e), ar_content_id=ar_content.id, exc_info=True)
 
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         await db.refresh(ar_content)
     except HTTPException:
         raise
@@ -927,7 +929,7 @@ async def create_ar_content(
     video_file: UploadFile = File(...),
     background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Create new AR content with photo and video files."""
     if not getattr(current_user, 'is_super_admin', False):
@@ -1042,7 +1044,7 @@ async def create_ar_content_hierarchical(
     data: dict = Depends(parse_ar_content_data),
     background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Create new AR content within a specific company and project with photo and video files."""
     log = structlog.get_logger()
@@ -1102,7 +1104,7 @@ async def create_ar_content_legacy(
     description: str = Form(""),
     background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Create new AR content with legacy format (image/video files and JSON metadata string)."""
     logger = structlog.get_logger()
@@ -1227,7 +1229,7 @@ async def update_ar_content(
     update_data: ARContentUpdate,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Update mutable AR content metadata (never changes unique_id or QR code)."""
     # Validate company and project relationship
@@ -1260,6 +1262,7 @@ async def update_ar_content(
         setattr(ar_content, field, value)
     
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(ar_content)
     
     return ARContentSchema.model_validate(ar_content)
@@ -1272,8 +1275,9 @@ async def update_ar_content_photo(
     project_id: int,
     content_id: int,
     photo: UploadFile = File(...),
+    company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Replace the photo for AR content and re-generate dependent assets (thumbnail, marker)."""
     # Validate company and project relationship
@@ -1343,6 +1347,7 @@ async def update_ar_content_photo(
         logger.error("marker_save_exception", error=str(e))
 
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(ar_content)
 
     return ARContentSchema.model_validate(ar_content)
@@ -1355,8 +1360,9 @@ async def update_ar_content_video(
     project_id: int,
     content_id: int,
     video: UploadFile = File(...),
+    company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Replace the video for AR content without changing unique_id or QR code."""
     # Validate company and project relationship
@@ -1405,6 +1411,7 @@ async def update_ar_content_video(
         ar_content.active_video.preview_url = video_url_val
     
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(ar_content)
     
     return ARContentSchema.model_validate(ar_content)
@@ -1419,7 +1426,7 @@ async def delete_ar_content(
     background_tasks: BackgroundTasks,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Delete AR content and its storage folder."""
     # Validate company and project relationship
@@ -1460,6 +1467,7 @@ async def delete_ar_content(
     # Delete from database (cascades to related videos)
     await db.delete(ar_content)
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
 
     # Best-effort delete storage folder after DB commit
     background_tasks.add_task(_safe_delete_folder, storage_path)
@@ -1541,7 +1549,7 @@ async def delete_ar_content_by_id(
     content_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("content.manage")),
 ):
     """Delete AR content by ID without requiring company/project context"""
     ensure_authenticated_user(current_user)
@@ -1576,6 +1584,7 @@ async def delete_ar_content_by_id(
     # Delete from database (cascades to related videos)
     await db.delete(ar_content)
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     
     # Best-effort delete storage folder after DB commit
     background_tasks.add_task(_safe_delete_folder, storage_path)
@@ -1618,7 +1627,12 @@ async def validate_marker(
             )
         path = Path(image_path)
         if not path.is_absolute():
-            path = Path(settings.STORAGE_BASE_PATH) / image_path
+            # Older/local rows may already store a cwd-relative path beginning
+            # with ``storage/``. Prefer that real file before resolving paths
+            # that are relative to the configured storage root.
+            direct_path = path.resolve()
+            storage_path = (Path(settings.STORAGE_BASE_PATH) / path).resolve()
+            path = direct_path if direct_path.exists() else storage_path
         if not path.exists():
             raise HTTPException(status_code=404, detail=f"Marker image not found at {image_path}")
         width = height = image_size = None

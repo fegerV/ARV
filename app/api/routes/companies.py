@@ -16,7 +16,7 @@ from app.schemas.company_api import (
     CompanyCreate, CompanyUpdate, CompanyListItem, CompanyDetail,
     CompanyLinks, PaginatedCompaniesResponse
 )
-from app.api.deps_authz import require_company_access, require_super_admin
+from app.api.deps_authz import require_company_access, require_permission, require_super_admin
 from app.api.routes.auth import get_current_active_user
 from app.utils.slug_utils import generate_slug
 from app.utils.token_encryption import token_encryption
@@ -259,7 +259,7 @@ async def update_company(
     company_data: CompanyUpdate,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("organization.manage"))
 ):
     """Update company information"""
     logger = structlog.get_logger()
@@ -382,7 +382,7 @@ async def exchange_yandex_auth_code(
     payload: YandexAuthCodePayload,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("organization.manage")),
 ):
     """Exchange Yandex OAuth verification code for an access token.
 
@@ -449,7 +449,7 @@ async def delete_yandex_token(
     company_id: int,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("organization.manage")),
 ):
     """Disconnect Yandex Disk from the company and delete the stored token."""
     logger = structlog.get_logger()

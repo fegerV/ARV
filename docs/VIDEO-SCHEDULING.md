@@ -141,17 +141,19 @@ Vue показывает результат и подсвечивает день
 - JSON-ключи манифеста и `manifest_version = "1"`;
 - `unique_id` не меняется при замене видео.
 
-Проблема: манифест кэшируется в Redis 30 с (`manifest:{unique_id}`), Android
-имеет disk cache 1 день. Сброс кэша при смене видео отсутствует. Требуется:
+Манифест кэшируется в Redis 30 с (`manifest:{unique_id}`), Android имеет
+disk cache 1 день. С 2026-11-26 все admin-мутации, влияющие на playback
+(активное видео, активность роликов, режим, расписания, ротация, замена
+фото/видео, удаление), удаляют `manifest:{unique_id}` через
+`app/services/manifest_cache.py`. Остальное:
 
-1. удалять `manifest:{unique_id}` во всех admin-мутациях видео/ротации;
-2. добавить version/etag в манифест и отдавать `forceRefresh` на QR-scan;
-3. документировать, что уже открытые Android-сессии обновляются не мгновенно.
+1. добавить version/etag в манифест и отдавать `forceRefresh` на QR-scan;
+2. документировать, что уже открытые Android-сессии обновляются не мгновенно.
 
 ## 8. Календарь как центральный инструмент
 
 Будущие представления: день, неделя, месяц, список событий. Данные должны
-поступать с Backend;plicitly:
+поступать с Backend явно:
 
 - `GET /api/calendar/events?from=&to=&content_id=&project_id=`
 - `POST /api/calendar/events`, `PATCH`, `DELETE`, `POST /simulate`
@@ -165,11 +167,11 @@ calendar внутри AR-объекта. Создание/перенос соб�
 |---|---|
 | Текущее состояние | серверная ротация и окна работают; админка редактирует их; календарь приблизительно mirrors правила |
 | Существующие API | `/api/videos/*`, `/api/rotation/*`, `/api/admin-v2/ar-content/{id}/rotation`, `/api/rotation/{id}/calendar` |
-| Необходимые изменения | точный simulator endpoint, cache invalidation, conflict validation, timezone, calendar events API |
+| Необходимые изменения | точный simulator endpoint, conflict validation, timezone, calendar events API; cache invalidation реализована 2026-11-26 |
 | Зависимости | `ARContent`, `Video`, `VideoSchedule`, `VideoRotationSchedule`, viewer manifest |
-| Приоритет | P0 для cache invalidation и simulator; P1 для расширенного календаря |
-| Риски | расхождение UI и реального playback; старый QR покажет старое видео; конфликтующие окна |
-| Критерии приёмки | simulator совпадает с playback на тестовых датах; кэш сбрасывается; legacy QR работает |
+| Приоритет | P0 для simulator; P1 для расширенного календаря |
+| Риски | расхождение UI и реального playback; Android disk cache может показать старое видео; конфликтующие окна |
+| Критерии приёмки | simulator совпадает с playback на тестовых датах; Redis-кэш сбрасывается; legacy QR работает |
 | Тестовые сценарии | date rule override, schedule window, daily/weekly/random cycle, active video, cache purge, mobile calendar |
 
 ## 10. Тестовые сценарии

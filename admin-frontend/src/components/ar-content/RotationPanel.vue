@@ -25,6 +25,7 @@ const props = defineProps<{
   calendar?: { month: string; days: CalendarDay[] }
   month: string
   busy: string | null
+  editable: boolean
 }>()
 
 const emit = defineEmits<{
@@ -111,16 +112,16 @@ function save() {
       <div><h2>Ротация видео</h2><p>Какое видео показывать и в какие даты</p></div>
       <div v-if="schedule" class="rotation-header-actions">
         <StatusBadge :status="schedule.is_active ? 'active' : 'inactive'" />
-        <button class="button button-danger" :disabled="busy !== null" @click="emit('delete', schedule.id)"><Trash2 :size="15" /> Удалить</button>
+        <button v-if="editable" class="button button-danger" :disabled="busy !== null" @click="emit('delete', schedule.id)"><Trash2 :size="15" /> Удалить</button>
       </div>
     </div>
 
     <div v-if="!schedule && !busy" class="card-body">
       <p class="form-hint">Расписание ротации ещё не создано. Без него воспроизводится активное видео.</p>
-      <button class="button button-primary" @click="save"><Plus :size="16" /> Создать расписание</button>
+      <button v-if="editable" class="button button-primary" @click="save"><Plus :size="16" /> Создать расписание</button>
     </div>
 
-    <div v-else class="card-body rotation-form">
+    <fieldset v-else class="card-body rotation-form readonly-fieldset" :disabled="!editable">
       <div class="form-grid">
         <label class="form-group">
           <span>Тип ротации</span>
@@ -203,10 +204,10 @@ function save() {
         <span>Следующая смена: <strong>{{ schedule.next_change_at || '—' }}</strong></span>
       </div>
 
-      <div class="rotation-actions">
+      <div v-if="editable" class="rotation-actions">
         <button class="button button-primary" :disabled="busy !== null" @click="save"><RotateCw :size="16" /> Сохранить ротацию</button>
       </div>
-    </div>
+    </fieldset>
 
     <div v-if="schedule" class="card-body rotation-calendar">
       <div class="card-header compact-header">

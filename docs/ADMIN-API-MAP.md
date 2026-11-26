@@ -27,7 +27,7 @@
 
 | Метод и путь | Назначение | Права / scope | Параметры и ответ | Статус |
 |---|---|---|---|---|
-| `GET /api/admin-v2/bootstrap` | сессия SPA | active user | → `user`, `site` | SPA |
+| `GET /api/admin-v2/bootstrap` | сессия SPA | active user + Admin v2 canary | → `user`, `site`, `permissions`, `flags`, `available_modules` | SPA |
 | `GET /api/admin-v2/dashboard` | агрегаты главной | active user, tenant; backup block SA | → `companies`, `projects`, `content`, `views{total,trend[14d]}`, `backup`, `recent_content` | SPA |
 | `GET /api/admin-v2/analytics` | аналитика периода | active user, tenant | `days=7..365` → `summary`, `daily[days]`, `devices`, `browsers`, `device_models`, `companies`, `top_content` | SPA |
 | `GET /api/admin-v2/options/companies` | bounded dropdown | tenant, `LIMIT 500` | → `{items:[{id,name,label,status}]}` | SPA |
@@ -67,8 +67,8 @@
 | `GET /api/ar-content/{id}` | tenant | `ARContentWithLinks`: `unique_id`, `public_url`, `qr_code_url`, `videos` |
 | `POST /api/ar-content` | company access | создание + генерация QR/UID |
 | `PUT /api/ar-content/{id}` | company access | общее обновление |
-| `PATCH /api/companies/{cid}/projects/{pid}/ar-content/{id}/photo` | ** gap ** | замена фото/маркера; нет tenant-check в handler |
-| `PATCH .../video` | ** gap ** | замена видео; нет tenant-check в handler |
+| `PATCH /api/companies/{cid}/projects/{pid}/ar-content/{id}/photo` | tenant + `content.manage` | замена фото/маркера; `require_company_access` |
+| `PATCH .../video` | tenant + `content.manage` | замена видео; `require_company_access` |
 | `DELETE /api/ar-content/{id}` | tenant | удаление + очистка storage |
 | `GET /api/ar-content/{id}/marker/validate` | tenant | проверка маркера |
 | `GET /api/ar-content/marker/{unique_id}`, `/image/{unique_id}`, `/by-unique/{unique_id}` | Public | публичные ссылки |
@@ -130,7 +130,7 @@
 | `GET /ar/{unique_id}` | legacy redirect | старые QR |
 | `GET /.well-known/assetlinks.json` | Android App Links | validation |
 | `GET /api/public/ar/{unique_id}/content` | публичные данные | viewer fallback |
-| `GET /api/viewer/ar/{unique_id}/manifest` | манифест Android | `manifest_version = "1"`, JSON keys, Redis cache |
+| `GET /api/viewer/ar/{unique_id}/manifest` | манифест Android | `manifest_version = "1"`, JSON keys, Redis cache; admin-мутации сбрасывают `manifest:{unique_id}` |
 | `GET /api/viewer/ar/{unique_id}/active-video` | текущее видео | Android playback |
 | `GET /api/viewer/ar/{unique_id}/check` | проверка доступности | Android |
 
@@ -143,8 +143,8 @@
 3. `POST /api/ai/process` создаёт реальную запись `AIJob`, но воркер — placeholder
    с имитацией прогресса. Не показывать как рабочую генерацию.
 4. `GET /api/analytics/overview.revenue` всегда `0.0`; это не финансовый отчёт.
-5. `PATCH .../ar-content/{id}/photo` и `/video` не проверяют tenant-доступ
-   (см. `ADMIN-RBAC.md`).
+5. Исправлено 2026-11-26: `PATCH .../ar-content/{id}/photo` и `/video`
+   проверяют tenant-доступ и `content.manage`; regression покрыт тестами.
 6. В `docs/IDOR_BOLA_AUDIT.md` часть статусов устарела; актуальный источник —
    `SECURITY_AUDIT_REPORT.md` и код.
 
@@ -163,7 +163,7 @@
 |---|---|
 | Текущее состояние | 9 admin-v2 endpoint, обширные ресурсные API, legacy HTML дублирует часть функционала |
 | Существующие API | см. разделы 2–5 |
-| Необходимые изменения | backend flags, permission codes, simulator endpoint, ownership/order/billing API, cache invalidation |
+| Необходимые изменения | simulator endpoint, ownership/order/billing API; flags, permission codes и cache invalidation реализованы 2026-11-26 |
 | Зависимости | RBAC, модели данных, scheduler, storage |
 | Приоритет | P0 для исправления gaps; P1 для новых доменов |
 | Риски | использование broken alias, рассинхрон SPA и legacy, утечка tenant-данных |

@@ -13,9 +13,11 @@ import { confirm, toast } from '@/composables/useFeedback'
 import { useListState } from '@/composables/useListState'
 import { api, query } from '@/lib/api'
 import { formatDate } from '@/lib/format'
+import { useSessionStore } from '@/stores/session'
 import type { OptionsResponse, Paginated, Project } from '@/types'
 
 const queryClient = useQueryClient()
+const session = useSessionStore()
 const list = useListState({ filters: { search: '', company_id: '', status: '' }, searchKeys: ['search'] })
 const { filters, params, setFilter, setPage, setPageSize } = list
 
@@ -104,7 +106,7 @@ async function confirmRemove(project: Project) {
       title="Проекты"
       description="Группируйте AR-материалы по клиентам, кампаниям и площадкам."
     >
-      <button class="button button-primary" @click="openCreate"><Plus :size="17" /> Новый проект</button>
+      <button v-if="session.hasPermission('project.manage')" class="button button-primary" @click="openCreate"><Plus :size="17" /> Новый проект</button>
     </PageHeader>
 
     <div class="toolbar">
@@ -129,7 +131,7 @@ async function confirmRemove(project: Project) {
         empty-title="Проекты не найдены"
         empty-text="Измените фильтры или создайте новый проект."
       >
-        <button class="button button-primary" @click="openCreate">Создать проект</button>
+        <button v-if="session.hasPermission('project.manage')" class="button button-primary" @click="openCreate">Создать проект</button>
       </PageState>
       <template v-else-if="projects.data.value">
         <div class="table-wrap">
@@ -149,8 +151,8 @@ async function confirmRemove(project: Project) {
                 <td>{{ formatDate(project.created_at) }}</td>
                 <td>
                   <div class="table-actions">
-                    <button class="icon-button" aria-label="Редактировать" @click="openEdit(project)"><Pencil :size="16" /></button>
-                    <button class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(project)"><Trash2 :size="16" /></button>
+                    <button v-if="session.hasPermission('project.manage')" class="icon-button" aria-label="Редактировать" @click="openEdit(project)"><Pencil :size="16" /></button>
+                    <button v-if="session.hasPermission('project.manage')" class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(project)"><Trash2 :size="16" /></button>
                   </div>
                 </td>
               </tr>

@@ -37,14 +37,14 @@
 | Client state | Pinia `stores/session.ts` | пользователь, тема, сайдбар; доменных сторов нет |
 | Lists | `useListState` | debounce 300 мс, server pagination, URL sync, page size 20/50/100 |
 | Feedback | `useFeedback` + toasts + confirm dialog | `window.confirm` не используется |
-| Navigation | `AppShell`, `CommandPalette`, router | 14 lazy-route, один `beforeEach`, `meta.superAdmin` |
+| Navigation | `AppShell`, `CommandPalette`, router | 14 lazy-route, один `beforeEach`, `meta.module` / `meta.permission` / `meta.superAdmin` |
 | Design | CSS-токены, light/dark, breakpoints 1100/820/560 | внешней UI-библиотеки нет; иконки `@lucide/vue` |
-| Tests | `vue-tsc`, Vite build, Vitest 2 теста, CDP smoke | component-тестов пока нет |
+| Tests | `vue-tsc`, Vite build, Vitest 5 тестов, CDP smoke | component-тестов пока нет |
 
 Точный стек из `admin-frontend/package.json`: Vue `^3.5.0`, vue-router `^4.6.0`,
 Pinia `^3.0.0`, `@tanstack/vue-query` `^5.90.0`, `@lucide/vue` `^1.80.0`,
-Vite `^7.2.0`, TypeScript `~5.9.0`, `vue-tsc` `^3.1.0`, Vitest `^4.0.0`.
-Стек менять безCause нет; новые решения должны вписываться в него.
+Vite `^7.2.0`, TypeScript `~5.9.0`, `vue-tsc` `^3.1.0`, Vitest `~3.2.7`.
+Стек менять без причины нет; новые решения должны вписываться в него.
 
 ## 3. Принципы проектирования
 

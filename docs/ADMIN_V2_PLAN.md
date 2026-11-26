@@ -118,9 +118,13 @@ enabled in code by these documents.
       command palette search/navigation, modal open/Escape, all primary routes,
       AR detail hero/tabs/marker validation, no console errors or HTTP 4xx/5xx.
 - [ ] Playwright desktop and narrow-viewport journeys against a disposable DB.
-- [ ] Permission matrix for super admin, tenant admin, editor and viewer roles.
-- [ ] Failure-path acceptance: 401, 403, 422, 500, offline and upload timeout.
-- [ ] Canary enablement with an environment/tenant feature flag.
+      CDP smoke covers the same desktop/390px journeys today; Playwright is still
+      a separate release gate.
+- [x] Permission matrix for super admin, tenant admin, editor and viewer roles.
+- [x] Failure-path acceptance: 401 login redirect, 403/422 list error states,
+      500 startup recovery, offline banner/recovery and bounded upload timeout.
+- [x] Canary enablement with an environment/tenant feature flag. Production
+      examples default to `ADMIN_V2_ENABLED=false`.
 - [ ] Compare frontend and API telemetry for at least one release cycle.
 - [ ] Redirect `/admin` to `/admin-v2` only after acceptance.
 - [ ] Remove legacy templates only in a later, independently reversible release.
@@ -138,17 +142,43 @@ enabled in code by these documents.
 
 - `npm run check` and `npm run build`: clean; initial chunk set ~68 kB gzip
   (vue + query + entry), largest route chunk ~16 kB gzip (AR detail).
-- `npm run test`: 2/2 frontend unit tests.
-- Backend: 84/84 tests across `test_admin_v2`, `test_rotation_api`,
-  `test_ar_content_api`, `test_videos_api`, `test_projects_api`,
-  `test_companies_api`, `test_analytics_api` and `test_idor_security`.
+- `npm run test`: 5/5 frontend unit tests, including validation, network error
+  and upload-timeout messages. Vitest is pinned to `~3.2.7`; 4.1.12 crashed
+  before collecting any test in this environment.
+- Backend targeted: 123 passed, 1 skipped across admin-v2, manifest cache, RBAC,
+  config safety, rotation, AR content, videos, viewer, projects, companies,
+  analytics and integration tests.
+- Backend broad: 591 passed, 4 skipped, exit code 0. An aiosqlite engine fixture
+  was converted to async disposal so its non-daemon connection worker no longer
+  keeps pytest alive after the summary.
 - `npm run smoke` against a disposable SQLite DB: 10 page snapshots,
   horizontal-overflow assertions at 1440px and 390px, palette/modal
-  interactions, analytics period switching and breakdown checks, and the full
+  interactions, analytics period switching and breakdown checks, the full
   AR detail journey (hero, active-badge switching, manual/sequential playback,
   rotation save, calendar, marker validation, photo replacement and mobile
-  layout). No console errors or HTTP 4xx/5xx. Screenshots land in
-  `artifacts/admin-v2-qa/`.
+  layout), offline recovery, startup 500 recovery, 401 redirect and 403/422
+  list error states. Screenshots land in `artifacts/admin-v2-qa/`.
+
+## Security and rollout hardening (2026-11-26)
+
+- All Admin v2 API routes are gated by `ADMIN_V2_ENABLED`; an optional
+  `ADMIN_V2_COMPANY_IDS` allow-list provides a tenant canary while super admins
+  retain the rollback/diagnostic path.
+- Bootstrap now returns effective permission codes, feature flags and the
+  available system modules. Vue route guards and mutation controls consume the
+  same permission vocabulary enforced by FastAPI dependencies.
+- Existing `admin`, `editor` and `user` roles now map to explicit permissions;
+  unknown roles fail closed. Resource ownership checks remain separate and are
+  still enforced on the backend.
+- Photo and video replacement now require both `content.manage` and verified
+  company access, closing the cross-tenant gap recorded by the earlier audit.
+- Admin v2 shows a recoverable startup page on API failure, preserves the
+  legacy admin link, reports offline state and gives uploads a bounded timeout.
+- SQLite is rejected outside the explicit `test`/`testing` environment, so a
+  production process cannot silently start on a local database file.
+- Every playback-relevant mutation invalidates `manifest:{unique_id}` through
+  `app/services/manifest_cache.py`; Redis outages are logged and never roll back
+  an otherwise successful admin save.
 
 ## Release checklist
 

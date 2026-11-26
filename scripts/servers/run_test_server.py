@@ -13,9 +13,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 # Устанавливаем переменные окружения для SQLite
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_vertex_ar.db"
 os.environ["DEBUG"] = "true"
+os.environ["ENVIRONMENT"] = "testing"
 os.environ["ADMIN_EMAIL"] = "admin@vertexar.com"
 os.environ["ADMIN_DEFAULT_PASSWORD"] = "admin123"
-os.environ["SECRET_KEY"] = "test-secret-key-for-development"
+os.environ["SECRET_KEY"] = "test-secret-key-for-development-min-32-chars"
 os.environ["CORS_ORIGINS"] = "http://localhost:3000,http://localhost:8000"
 os.environ["MEDIA_ROOT"] = "./storage/content"
 os.environ["STORAGE_BASE_PATH"] = "./storage/content"

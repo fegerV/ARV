@@ -115,3 +115,5 @@
 .calendar-day.assigned { border-color: color-mix(in srgb, var(--primary) 35%, var(--border)); background: var(--primary-soft); }
 .calendar-day small { font-weight: 800; }
 .calendar-day span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readonly-fieldset { min-width: 0; margin: 0; border: 0; }
+.readonly-fieldset:disabled { opacity: 0.88; }

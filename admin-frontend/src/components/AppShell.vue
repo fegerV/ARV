@@ -4,7 +4,7 @@ import {
   Activity, Bell, Boxes, Building2, ChartNoAxesCombined, ChevronDown, DatabaseBackup,
   FileClock, FolderKanban, HelpCircle, LogOut, Menu, Moon, Search, Settings, Sun, X,
 } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { openCommand } from '@/composables/useCommandPalette'
@@ -16,6 +16,17 @@ import type { NotificationItem, Paginated } from '@/types'
 const session = useSessionStore()
 const route = useRoute()
 const userMenu = ref(false)
+const online = ref(navigator.onLine)
+const updateConnectivity = () => { online.value = navigator.onLine }
+
+onMounted(() => {
+  window.addEventListener('online', updateConnectivity)
+  window.addEventListener('offline', updateConnectivity)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('online', updateConnectivity)
+  window.removeEventListener('offline', updateConnectivity)
+})
 
 const primary = [
   { to: '/', label: 'Обзор', icon: Activity },
@@ -27,10 +38,10 @@ const primary = [
 ]
 
 const system = computed(() => [
-  { to: '/storage', label: 'Хранилище', icon: DatabaseBackup, show: true },
-  { to: '/backups', label: 'Резервные копии', icon: FileClock, show: session.isSuperAdmin },
-  { to: '/logs', label: 'Журнал системы', icon: Activity, show: session.isSuperAdmin },
-  { to: '/settings', label: 'Настройки', icon: Settings, show: session.isSuperAdmin },
+  { to: '/storage', label: 'Хранилище', icon: DatabaseBackup, show: session.hasModule('storage') },
+  { to: '/backups', label: 'Резервные копии', icon: FileClock, show: session.hasModule('backups') },
+  { to: '/logs', label: 'Журнал системы', icon: Activity, show: session.hasModule('logs') },
+  { to: '/settings', label: 'Настройки', icon: Settings, show: session.hasModule('settings') },
 ].filter((item) => item.show))
 
 const notifications = useQuery({
@@ -87,6 +98,7 @@ function isActive(path: string): boolean {
     </aside>
 
     <div class="main-column">
+      <div v-if="!online" class="offline-banner" role="status">Нет подключения к сети. Изменения временно недоступны.</div>
       <header class="topbar">
         <button class="icon-button mobile-menu" aria-label="Открыть меню" @click="session.sidebarOpen = true"><Menu :size="21" /></button>
         <button type="button" class="global-search" @click="openCommand()">

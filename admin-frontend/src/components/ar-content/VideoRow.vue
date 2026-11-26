@@ -11,7 +11,7 @@ import type { VideoItem } from '@/types'
 
 type SchedulePayload = { start_time: string; end_time: string; description?: string }
 
-const props = defineProps<{ video: VideoItem; activeVideoId: number | null; busy: string | null }>()
+const props = defineProps<{ video: VideoItem; activeVideoId: number | null; busy: string | null; editable: boolean }>()
 const emit = defineEmits<{
   active: [id: number]
   rotation: [payload: { id: number; type: string }]
@@ -61,7 +61,7 @@ function applyDate() {
       <span v-if="video.days_remaining !== null">{{ video.days_remaining > 0 ? `осталось ${video.days_remaining} дн.` : 'срок истёк' }}</span>
     </div>
 
-    <div class="video-controls">
+    <div v-if="editable" class="video-controls">
       <button class="button button-secondary" :disabled="busy !== null || video.id === activeVideoId" @click="emit('active', video.id)">
         <CirclePlay :size="15" /> Активное
       </button>
@@ -95,6 +95,7 @@ function applyDate() {
       v-if="expanded"
       :video="video"
       :busy="busy"
+      :editable="editable"
       @create="emit('create-schedule', { id: video.id, data: $event })"
       @update="emit('update-schedule', { id: video.id, scheduleId: $event.id, data: $event.data })"
       @delete="emit('delete-schedule', { id: video.id, scheduleId: $event })"

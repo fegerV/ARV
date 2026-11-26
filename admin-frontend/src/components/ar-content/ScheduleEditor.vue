@@ -8,7 +8,7 @@ import type { VideoItem } from '@/types'
 
 type Payload = { start_time: string; end_time: string; description?: string }
 
-const props = defineProps<{ video: VideoItem; busy: string | null }>()
+const props = defineProps<{ video: VideoItem; busy: string | null; editable: boolean }>()
 const emit = defineEmits<{
   create: [payload: Payload]
   update: [payload: { id: number; data: Payload }]
@@ -75,7 +75,7 @@ function submit() {
   <div class="schedule-wrap">
     <div class="schedule-head">
       <span>{{ video.schedules_count ? `${video.schedules_count} ок(а) показа` : 'Расписание не задано' }}</span>
-      <button type="button" class="button button-secondary" @click="startCreate"><Plus :size="15" /> Добавить окно</button>
+      <button v-if="editable" type="button" class="button button-secondary" @click="startCreate"><Plus :size="15" /> Добавить окно</button>
     </div>
 
     <div v-if="video.schedules_summary.length" class="schedule-list">
@@ -86,8 +86,8 @@ function submit() {
           <span>{{ item.description || 'Окно показа без описания' }}</span>
         </div>
         <StatusBadge :status="item.status" />
-        <button type="button" class="icon-button" aria-label="Изменить" @click="startEdit(item)"><Pencil :size="15" /></button>
-        <button type="button" class="icon-button danger-icon" :disabled="busy !== null" aria-label="Удалить" @click="emit('delete', item.id)"><Trash2 :size="15" /></button>
+        <button v-if="editable" type="button" class="icon-button" aria-label="Изменить" @click="startEdit(item)"><Pencil :size="15" /></button>
+        <button v-if="editable" type="button" class="icon-button danger-icon" :disabled="busy !== null" aria-label="Удалить" @click="emit('delete', item.id)"><Trash2 :size="15" /></button>
       </article>
     </div>
 

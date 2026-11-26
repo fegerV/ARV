@@ -16,7 +16,7 @@ os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test_vertex_ar.db"
 os.environ["ADMIN_EMAIL"] = "admin@vertexar.com"
 os.environ["ADMIN_DEFAULT_PASSWORD"] = "admin123"
 os.environ["DEBUG"] = "true"
-os.environ["ENVIRONMENT"] = "development"
+os.environ["ENVIRONMENT"] = "testing"
 storage_root = Path("./storage/content").resolve()
 storage_root.mkdir(parents=True, exist_ok=True)
 os.environ["MEDIA_ROOT"] = str(storage_root)

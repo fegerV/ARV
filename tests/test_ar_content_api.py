@@ -219,6 +219,37 @@ async def test_validate_marker_reports_missing_file(monkeypatch):
     assert exc_info.value.detail == "Marker image not found at missing/marker.jpg"
 
 
+@pytest.mark.asyncio
+async def test_validate_marker_accepts_existing_cwd_relative_storage_path(monkeypatch, tmp_path):
+    from app.api.routes import ar_content
+
+    marker = tmp_path / "storage" / "tenant" / "marker.png"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"not-an-image-but-an-existing-marker-file")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ar_content.settings, "STORAGE_BASE_PATH", str(tmp_path / "different-root"))
+    content = SimpleNamespace(
+        id=52,
+        order_number="ORD-52",
+        company_id=1,
+        marker_path="storage/tenant/marker.png",
+        photo_path=None,
+        marker_url="/storage/tenant/marker.png",
+        marker_metadata={},
+    )
+    db = _FakeDb(get_map={(ar_content.ARContent, 52): content})
+
+    result = await ar_content.validate_marker(
+        ar_content_id=52,
+        request=_MOCK_REQUEST,
+        db=db,
+        current_user=SimpleNamespace(is_super_admin=True, company_id=None),
+    )
+
+    assert result["validation"]["is_valid"] is True
+    assert result["marker_path"] == "storage/tenant/marker.png"
+
+
 class _FakeRequest:
     def __init__(self, form_data):
         self._form_data = form_data

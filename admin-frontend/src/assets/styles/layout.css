@@ -52,3 +52,28 @@
 .page-description { max-width: 720px; margin: 8px 0 0; color: var(--muted); line-height: 1.6; }
 .eyebrow { margin: 0; color: var(--primary); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.offline-banner {
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  color: var(--danger);
+  padding: 0.65rem 1rem;
+  text-align: center;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.startup-error-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: var(--bg);
+}
+
+.startup-error-card {
+  width: min(100%, 34rem);
+  padding: 2rem;
+  text-align: center;
+}
+
+.startup-error-card > svg { color: var(--danger); }
+.startup-error-card .page-actions { justify-content: center; margin-top: 1.25rem; }

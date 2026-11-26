@@ -190,6 +190,14 @@ configure_logging()
 # Initialize logger after logging is configured
 logger = structlog.get_logger()
 
+try:
+    import orjson as _orjson  # noqa: F401
+except ImportError:
+    DEFAULT_JSON_RESPONSE = JSONResponse
+    logger.warning("orjson_unavailable", fallback="JSONResponse")
+else:
+    DEFAULT_JSON_RESPONSE = ORJSONResponse
+
 # Disable OpenAPI docs in production (security best-practice)
 _docs_url = None if settings.is_production else "/docs"
 _redoc_url = None if settings.is_production else "/redoc"
@@ -204,7 +212,7 @@ app = FastAPI(
     redoc_url=_redoc_url,
     openapi_url=_openapi_url,
     lifespan=lifespan,
-    default_response_class=ORJSONResponse,
+    default_response_class=DEFAULT_JSON_RESPONSE,
     contact={
         "name": "V-Portal Support",
         "url": "https://vertexar.com/support",
@@ -461,6 +469,8 @@ async def well_known_assetlinks():
 async def admin_v2_spa(path: str = ""):
     """Serve the Vue admin entry point, including direct deep links."""
     del path
+    if not settings.ADMIN_V2_ENABLED:
+        return JSONResponse(status_code=404, content={"detail": "Admin v2 is disabled"})
     index_path = Path("static/admin-v2/index.html")
     if not index_path.exists():
         return HTMLResponse(

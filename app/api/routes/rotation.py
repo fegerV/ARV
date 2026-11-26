@@ -12,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.api.deps_authz import require_resource_access
+from app.api.deps_authz import require_permission, require_resource_access
+from app.services.manifest_cache import invalidate_manifest
 from app.api.routes.auth import get_current_active_user
 from app.models.video_rotation_schedule import VideoRotationSchedule
 from app.models.video_schedule import VideoSchedule
@@ -87,7 +88,7 @@ def _sanitise_payload(payload: dict[str, Any]) -> dict[str, Any]:
 async def set_rotation(
     content_id: int,
     payload: dict[str, Any],
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(require_permission("schedule.manage")),
     db: AsyncSession = Depends(get_db),
 ):
     """Create or update a rotation schedule for an AR content item."""
@@ -112,6 +113,7 @@ async def set_rotation(
             if hasattr(existing, k):
                 setattr(existing, k, v)
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         await db.refresh(existing)
         return {"id": existing.id, "status": "updated"}
 
@@ -134,6 +136,7 @@ async def set_rotation(
     db.add(sched)
     await db.flush()
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(sched)
     return {"id": sched.id, "status": "created"}
 
@@ -146,7 +149,7 @@ async def set_rotation(
 async def update_rotation(
     schedule_id: int,
     payload: dict[str, Any],
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(require_permission("schedule.manage")),
     db: AsyncSession = Depends(get_db),
 ):
     """Update an existing rotation schedule by id."""
@@ -165,6 +168,7 @@ async def update_rotation(
             setattr(sched, k, v)
 
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
     await db.refresh(sched)
     return {"status": "updated", "id": sched.id}
 
@@ -176,7 +180,7 @@ async def update_rotation(
 @router.delete("/{schedule_id}")
 async def delete_rotation(
     schedule_id: int,
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(require_permission("schedule.manage")),
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a rotation schedule."""
@@ -191,6 +195,7 @@ async def delete_rotation(
 
     await db.delete(sched)
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
     return {"status": "deleted"}
 
 
@@ -202,7 +207,7 @@ async def delete_rotation(
 async def set_rotation_sequence(
     content_id: int,
     payload: dict[str, Any],
-    current_user=Depends(get_current_active_user),
+    current_user=Depends(require_permission("schedule.manage")),
     db: AsyncSession = Depends(get_db),
 ):
     """Set or update the video sequence for a content's rotation schedule."""
@@ -243,6 +248,7 @@ async def set_rotation_sequence(
         sched.current_index = 0
 
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None))
     return {"status": "sequence_set", "count": len(seq)}
 
 

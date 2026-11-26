@@ -34,15 +34,18 @@ def _is_sqlite_url(url: str) -> bool:
 
 
 @pytest.fixture(scope="session")
-def integration_engine():
+async def integration_engine():
     """Create a real database engine for integration tests.
 
     Always uses an in-memory SQLite database to avoid file locking issues
     on Windows and to keep tests isolated from the application database.
+    The async dispose is required to stop aiosqlite's non-daemon connection
+    worker thread; ``sync_engine.dispose()`` leaves it alive and prevents the
+    pytest process from exiting.
     """
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False, connect_args={"check_same_thread": False})
     yield engine
-    engine.sync_engine.dispose()
+    await engine.dispose()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -15,9 +15,10 @@
 - `is_active: bool`;
 - `login_attempts`, `locked_until`.
 
-Ключевой вывод: **поле `role` почти не участвует в авторизации**. Оно проверяется
-только в allow-list при регистрации. Все привилегии определяются combination
-`is_super_admin` + `company_id` + `is_active`.
+С 2026-11-26 поле `role` участвует в авторизации Admin v2 и его ресурсных
+mutation endpoint через централизованные `ROLE_PERMISSIONS` и
+`require_permission(...)`. `is_super_admin` по-прежнему даёт `*`, а
+`company_id` независимо ограничивает tenant scope. Неизвестная роль fail-closed.
 
 Уровни проверки:
 
@@ -49,32 +50,30 @@
 | Роль | Статус в Backend | Текущее представление | Целевые permission codes |
 |---|---|---|---|
 | Суперадминистратор | реализовано | `is_super_admin=True` | `*` |
-| Администратор организации | частично | `role=admin` + `company_id`, но роль не gate | `organization.manage`, `project.manage`, `content.manage` |
-| Менеджер | не реализовано | `role=editor/user` без различения | `order.read`, `order.manage`, `customer.read` |
-| Контент-менеджер | не реализовано | тот же editor | `content.create`, `content.edit`, `video.manage`, `schedule.manage` |
+| Администратор организации | реализовано для текущих модулей | `role=admin` + `company_id` | `organization.manage`, `project.manage`, `content.manage`, `video.manage`, `schedule.manage` |
+| Редактор | реализовано для текущих модулей | `role=editor` + `company_id` | `project.manage`, `content.manage`, `video.manage`, `schedule.manage` |
+| Наблюдатель | реализовано для текущих модулей | `role=user` + `company_id` | read-only: company/project/content/analytics/notifications/storage |
 | Художник | не реализовано | нет отдельной роли | `template.read`, `ai.generate`, `asset.upload` |
 | Оператор AI-генераций | не реализовано | нет | `ai.queue.manage`, `ai.retry`, `ai.moderate` |
 | Финансовый менеджер | не реализовано | нет | `finance.read`, `billing.refund`, `billing.manage` |
 | Аналитик | не реализовано | нет | `analytics.read`, `analytics.export` |
 | Владелец AR-объекта | не реализовано | данные владельца хранятся на `ARContent` | `content.own`, `content.share` |
-| Наблюдатель | не реализовано | ближе всего `user` | `content.read`, `analytics.read` |
 
 Вывод: внедрение RBAC требует миграции модели пользователя и backend-зависимостей.
 Frontend-матрица сама по себе безопасность не обеспечит.
 
 ## 4. Известные проблемы
 
-### 4.1 PATCH photo/video без tenant-check
+### 4.1 PATCH photo/video: tenant-gap закрыт 2026-11-26
 
 `app/api/routes/ar_content.py`:
 
 - `PATCH /api/companies/{company_id}/projects/{project_id}/ar-content/{content_id}/photo`
 - `PATCH .../video`
 
-проверяют только соответствие `ar_content.company_id`.path `company_id`, но не
-проверяют, что текущий пользователь имеет доступ к этой компании. Соседние
-`PUT` и `DELETE` используют `require_company_access`. Требуется привести PATCH
-к тому же стандарту и добавить regression test.
+теперь используют `require_company_access` вместе с `content.manage`. Попытка
+заменить media другого tenant отклоняется до изменения файла. Наличие обеих
+dependencies зафиксировано regression-тестом в `tests/test_idor_security.py`.
 
 ### 4.2 HTML-страницы доступны всем активным пользователям
 
@@ -129,9 +128,9 @@ Frontend-матрица сама по себе безопасность не о�
 
 | Поле | Значение |
 |---|---|
-| Текущее состояние | работает модель super_admin + company_id; role декоративна; HTML-.handlers создают дополнительную поверхность |
+| Текущее состояние | super_admin + tenant scope + permission map для `admin/editor/user`; HTML handlers остаются дополнительной поверхностью |
 | Существующие API | bootstrap, deps_authz, auth register/login/logout, require_super_admin |
-| Необходимые изменения | permission codes, role tables, centralized dependencies, PATCH photo/video fix, sidebar visibility |
+| Необходимые изменения | DB-backed custom roles для будущих доменов, audit trail критических операций, выравнивание legacy sidebar |
 | Зависимости | миграции БД, тестовая матрица, feature flags |
 | Приоритет | P0 — до добавления clients/orders/finance |
 | Риски | cross-tenant доступ, ложное чувство защиты от UI-hidden кнопок, breaking legacy |

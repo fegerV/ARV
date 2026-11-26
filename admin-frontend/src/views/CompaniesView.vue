@@ -141,7 +141,7 @@ async function confirmRemove(company: Company) {
                 <td>{{ formatDate(company.created_at) }}</td>
                 <td>
                   <div class="table-actions">
-                    <button class="icon-button" aria-label="Редактировать" @click="openEdit(company)"><Pencil :size="16" /></button>
+                    <button v-if="session.hasPermission('organization.manage')" class="icon-button" aria-label="Редактировать" @click="openEdit(company)"><Pencil :size="16" /></button>
                     <button v-if="session.isSuperAdmin" class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(company)"><Trash2 :size="16" /></button>
                   </div>
                 </td>

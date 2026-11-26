@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -13,6 +13,15 @@ const debugPort = Number(process.env.ARV_QA_DEBUG_PORT || 9333)
 if (!password) throw new Error('Set ARV_QA_PASSWORD (or load ADMIN_DEFAULT_PASSWORD from a disposable test environment)')
 
 const cookies = new Map()
+const interceptedResponses = new Map()
+
+function jsonResponse(status, detail) {
+  return {
+    status,
+    headers: [{ name: 'Content-Type', value: 'application/json' }],
+    body: Buffer.from(JSON.stringify({ detail })).toString('base64'),
+  }
+}
 
 function absorbCookies(response) {
   const values = response.headers.getSetCookie?.() || []
@@ -46,6 +55,58 @@ async function authenticate() {
   if (response.status !== 303 || !cookies.has('access_token')) {
     throw new Error(`Login failed: expected 303 with access cookie, received ${response.status}`)
   }
+}
+
+async function qaApi(pathname, options = {}) {
+  const headers = new Headers(options.headers)
+  headers.set('Cookie', cookieHeader())
+  if (options.method && !['GET', 'HEAD', 'OPTIONS'].includes(options.method.toUpperCase())) {
+    headers.set('X-CSRF-Token', cookies.get('csrf_token') || '')
+  }
+  const response = await fetch(`${baseUrl}${pathname}`, { ...options, headers })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(`${options.method || 'GET'} ${pathname} returned ${response.status}: ${JSON.stringify(payload)}`)
+  return payload
+}
+
+async function ensureQaFixture() {
+  console.error('[qa] disposable AR fixture')
+  const existing = await qaApi('/api/ar-content?page=1&page_size=1')
+  let content = existing.items?.[0]
+
+  if (!content) {
+    const companyOptions = await qaApi('/api/admin-v2/options/companies')
+    const company = companyOptions.items?.[0]
+    if (!company) throw new Error('Disposable QA database has no company')
+
+    const projectOptions = await qaApi(`/api/admin-v2/options/projects?company_id=${company.id}`)
+    let project = projectOptions.items?.[0]
+    if (!project) {
+      project = await qaApi('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_id: company.id, name: 'Admin v2 QA' }),
+      })
+    }
+
+    const form = new FormData()
+    form.set('company_id', String(company.id))
+    form.set('project_id', String(project.id))
+    form.set('customer_name', 'Admin v2 QA')
+    form.set('duration_years', '1')
+    form.set('photo_file', new Blob([await readFile(path.resolve('../test_data/valid_test_image.png'))], { type: 'image/png' }), 'qa-marker.png')
+    form.set('video_file', new Blob([await readFile(path.resolve('../test_data/test_video.mp4'))], { type: 'video/mp4' }), 'qa-video-1.mp4')
+    content = await qaApi('/api/ar-content', { method: 'POST', body: form })
+  }
+
+  const videos = await qaApi(`/api/videos/ar-content/${content.id}/videos?include_schedules=true`)
+  if (videos.length < 2) {
+    const form = new FormData()
+    form.append('videos', new Blob([await readFile(path.resolve('../test_data/test_video.mp4'))], { type: 'video/mp4' }), 'qa-video-2.mp4')
+    await qaApi(`/api/videos/ar-content/${content.id}/videos`, { method: 'POST', body: form })
+  }
+
+  return { id: Number(content.id), orderNumber: content.order_number }
 }
 
 class CdpClient {
@@ -105,7 +166,18 @@ async function waitForApp(cdp, expectedText, attemptsTotal = 80) {
     if (result.result.value === true) return
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  throw new Error(`Page did not render expected text: ${expectedText}`)
+  const diagnostic = await cdp.send('Runtime.evaluate', {
+    expression: `({
+      path: location.pathname,
+      title: document.title,
+      heading: document.querySelector('main h1')?.innerText || '',
+      text: document.body?.innerText?.slice(0, 800) || '',
+      html: document.querySelector('#app')?.innerHTML?.slice(0, 800) || '',
+      errors: window.__qaErrors || []
+    })`,
+    returnByValue: true,
+  })
+  throw new Error(`Page did not render expected text: ${expectedText}\n${JSON.stringify(diagnostic.result.value, null, 2)}`)
 }
 
 async function waitForData(cdp) {
@@ -126,6 +198,7 @@ async function waitForData(cdp) {
 }
 
 async function inspectPage(cdp, { route, expectedText, screenshot, width, height, mobile }) {
+  console.error(`[qa] ${route} (${mobile ? 'mobile' : 'desktop'})`)
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width,
     height,
@@ -232,6 +305,7 @@ async function setFileInput(cdp, selector, file) {
 }
 
 async function inspectInteractions(cdp) {
+  console.error('[qa] command palette and modal interactions')
   await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2` })
   await waitForApp(cdp, 'Панель управления')
   await waitForData(cdp)
@@ -267,6 +341,7 @@ async function inspectInteractions(cdp) {
 }
 
 async function inspectAnalytics(cdp, networkRequests) {
+  console.error('[qa] analytics')
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false,
   })
@@ -285,12 +360,15 @@ async function inspectAnalytics(cdp, networkRequests) {
     chart: Boolean(document.querySelector('.analytics-grid .trend-chart svg')),
     secondary: document.querySelectorAll('.analytics-secondary-grid .card').length,
     companies: document.querySelectorAll('.company-table tbody tr').length,
+    companiesEmpty: [...document.querySelectorAll('.page-state strong')].some((node) => node.innerText.includes('Нет активности компаний')),
     top: document.querySelectorAll('.top-content-grid > a').length,
+    topEmpty: [...document.querySelectorAll('.page-state strong')].some((node) => node.innerText.includes('Рейтинг пока не сформирован')),
     csv: [...document.querySelectorAll('button')].some((node) => node.innerText.includes('Экспорт CSV'))
   })`)
   if (
     rendered.stats !== 4 || !rendered.chart || rendered.secondary !== 2
-    || rendered.companies < 1 || rendered.top < 1 || !rendered.csv
+    || (rendered.companies < 1 && !rendered.companiesEmpty)
+    || (rendered.top < 1 && !rendered.topEmpty) || !rendered.csv
   ) {
     throw new Error(`Analytics page is missing content: ${JSON.stringify(rendered)}`)
   }
@@ -316,8 +394,8 @@ async function inspectAnalytics(cdp, networkRequests) {
   if (dailyViews !== payload.summary.views) {
     throw new Error(`Analytics summary/chart mismatch: ${dailyViews} !== ${payload.summary.views}`)
   }
-  if (!payload.browsers.length || !payload.device_models.length || !payload.companies.length) {
-    throw new Error(`Analytics breakdowns are empty: ${JSON.stringify(payload)}`)
+  if (![payload.devices, payload.browsers, payload.device_models, payload.companies, payload.top_content].every(Array.isArray)) {
+    throw new Error(`Analytics breakdown contract is invalid: ${JSON.stringify(payload)}`)
   }
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -353,11 +431,12 @@ async function screenshot(cdp, name) {
   await writeFile(path.join(outputDir, name), Buffer.from(image.data, 'base64'))
 }
 
-async function inspectArDetail(cdp, browserErrors) {
+async function inspectArDetail(cdp, browserErrors, fixture) {
+  console.error('[qa] AR content detail interactions')
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false })
-  await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/content/1` })
+  await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/content/${fixture.id}` })
   try {
-    await waitForApp(cdp, 'AR-2026-0042', 120)
+    await waitForApp(cdp, fixture.orderNumber, 200)
   } catch (error) {
     const debug = await evaluate(cdp, `({ path: location.pathname, main: document.querySelector('main')?.innerText.slice(0, 900), states: [...document.querySelectorAll('.page-state')].map((n) => n.innerText) })`)
     throw new Error(`${error.message}: ${JSON.stringify(debug)}; errors=${JSON.stringify([...new Set(browserErrors)].slice(-6))}`)
@@ -411,6 +490,11 @@ async function inspectArDetail(cdp, browserErrors) {
   )
 
   await clickTab('Ротация')
+  if (!(await evaluate(cdp, `Boolean(document.querySelector('.rotation-form'))`))) {
+    await evaluate(cdp, `[...document.querySelectorAll('button')].find((node) => node.innerText.includes('Создать расписание'))?.click()`)
+    await waitForToast(cdp, 'Ротация сохранена')
+    await waitForDetailIdle(cdp)
+  }
   await waitUntil(cdp, `document.querySelectorAll('.calendar-day').length > 0`, 'rotation calendar')
   await screenshot(cdp, 'ar-detail-rotation.png')
   await setNativeInput(cdp, '.rotation-form input[type="number"]', '3', 'HTMLInputElement', 'input')
@@ -454,6 +538,7 @@ async function inspectArDetail(cdp, browserErrors) {
 }
 
 async function inspectMobileMenu(cdp) {
+  console.error('[qa] mobile navigation')
   await cdp.send('Runtime.evaluate', {
     expression: `document.querySelector('.mobile-menu')?.click()`,
   })
@@ -470,12 +555,98 @@ async function inspectMobileMenu(cdp) {
   await writeFile(path.join(outputDir, 'mobile-menu.png'), Buffer.from(image.data, 'base64'))
 }
 
+async function inspectOfflineBanner(cdp) {
+  console.error('[qa] offline recovery state')
+  await cdp.send('Network.emulateNetworkConditions', {
+    offline: true,
+    latency: 0,
+    downloadThroughput: 0,
+    uploadThroughput: 0,
+    connectionType: 'none',
+  })
+  await evaluate(cdp, `window.dispatchEvent(new Event('offline'))`)
+  await waitUntil(cdp, `Boolean(document.querySelector('.offline-banner'))`, 'offline banner')
+  const message = await evaluate(cdp, `document.querySelector('.offline-banner')?.innerText || ''`)
+  await screenshot(cdp, 'offline-banner.png')
+  await cdp.send('Network.emulateNetworkConditions', {
+    offline: false,
+    latency: 0,
+    downloadThroughput: -1,
+    uploadThroughput: -1,
+    connectionType: 'wifi',
+  })
+  await evaluate(cdp, `window.dispatchEvent(new Event('online'))`)
+  await waitUntil(cdp, `!document.querySelector('.offline-banner')`, 'online recovery')
+  return { visible: true, recovered: true, message }
+}
+
+async function inspectStartupFailure(cdp) {
+  console.error('[qa] startup 500 recovery state')
+  interceptedResponses.set('/api/admin-v2/bootstrap', jsonResponse(500, 'QA startup failure'))
+  await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2` })
+  await waitUntil(
+    cdp,
+    `location.pathname === '/admin-v2/unavailable' && Boolean(document.querySelector('.startup-error-card'))`,
+    'startup recovery page',
+  )
+  const state = await evaluate(cdp, `({
+    heading: document.querySelector('.startup-error-card h1')?.innerText || '',
+    retry: [...document.querySelectorAll('.startup-error-card button')].some((node) => node.innerText.includes('Повторить')),
+    legacy: document.querySelector('.startup-error-card a')?.getAttribute('href') === '/admin'
+  })`)
+  await screenshot(cdp, 'startup-500.png')
+  interceptedResponses.clear()
+  if (!state.retry || !state.legacy) throw new Error(`Startup recovery actions are missing: ${JSON.stringify(state)}`)
+  return state
+}
+
+async function inspectApiFailures(cdp) {
+  console.error('[qa] 403/422 API failure states')
+  const results = []
+  for (const [status, detail] of [
+    [403, 'Permission required: company.read'],
+    [422, 'Invalid query parameters'],
+  ]) {
+    interceptedResponses.set('/api/companies', jsonResponse(status, detail))
+    await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/companies` })
+    await waitUntil(
+      cdp,
+      `document.querySelector('.page-state.state-error')?.innerText.includes(${JSON.stringify(detail)}) === true`,
+      `${status} error state`,
+    )
+    results.push({ status, message: await evaluate(cdp, `document.querySelector('.page-state.state-error')?.innerText || ''`) })
+    interceptedResponses.clear()
+  }
+  await screenshot(cdp, 'api-422.png')
+  return results
+}
+
+async function inspectUnauthorizedRedirect(cdp) {
+  console.error('[qa] 401 redirect')
+  interceptedResponses.set('/api/admin-v2/bootstrap', jsonResponse(401, 'Session expired'))
+  await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/companies` })
+  await waitUntil(
+    cdp,
+    `location.pathname === '/admin/login' && location.search.includes('next=')`,
+    '401 login redirect',
+  )
+  const redirect = await evaluate(cdp, `location.pathname + location.search`)
+  await screenshot(cdp, 'unauthorized-redirect.png')
+  interceptedResponses.clear()
+
+  // Restore the live session for any later assertions.
+  await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2` })
+  await waitForApp(cdp, 'Панель управления')
+  return { redirect }
+}
+
 let chrome
 let profileDir
 let socket
 
 try {
   await authenticate()
+  const fixture = await ensureQaFixture()
   await mkdir(outputDir, { recursive: true })
   profileDir = await mkdtemp(path.join(tmpdir(), 'arv-admin-v2-'))
   chrome = spawn(chromePath, [
@@ -517,8 +688,34 @@ try {
   await cdp.send('Runtime.enable')
   await cdp.send('Network.enable')
   await cdp.send('DOM.enable')
+  cdp.on('Fetch.requestPaused', async (params) => {
+    const match = [...interceptedResponses.entries()]
+      .find(([fragment]) => params.request.url.includes(fragment))
+    if (match) {
+      const response = match[1]
+      await cdp.send('Fetch.fulfillRequest', {
+        requestId: params.requestId,
+        responseCode: response.status,
+        responseHeaders: response.headers,
+        body: response.body,
+      })
+      return
+    }
+    await cdp.send('Fetch.continueRequest', { requestId: params.requestId })
+  })
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*/api/admin-v2/bootstrap*', requestStage: 'Request' },
+      { urlPattern: '*/api/companies*', requestStage: 'Request' },
+    ],
+  })
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('admin-v2-theme', 'light')`,
+    source: `
+      localStorage.setItem('admin-v2-theme', 'light');
+      window.__qaErrors = [];
+      window.addEventListener('error', (event) => window.__qaErrors.push(event.message || String(event.error)));
+      window.addEventListener('unhandledrejection', (event) => window.__qaErrors.push(String(event.reason?.stack || event.reason)));
+    `,
   })
   for (const [name, value] of cookies) {
     await cdp.send('Network.setCookie', { name, value, url: baseUrl, path: '/' })
@@ -557,11 +754,15 @@ try {
   await inspectMobileMenu(cdp)
   const interactions = await inspectInteractions(cdp)
   const analytics = await inspectAnalytics(cdp, networkRequests)
-  const arDetail = await inspectArDetail(cdp, browserErrors)
+  const arDetail = await inspectArDetail(cdp, browserErrors, fixture)
 
   const relevantErrors = [...new Set(browserErrors)].filter((message) => !message.includes('favicon.ico'))
   if (relevantErrors.length) throw new Error(`Browser errors:\n${relevantErrors.join('\n')}`)
-  console.log(JSON.stringify({ ok: true, outputDir, pages: results, interactions, analytics, arDetail }, null, 2))
+  const offline = await inspectOfflineBanner(cdp)
+  const startupFailure = await inspectStartupFailure(cdp)
+  const apiFailures = await inspectApiFailures(cdp)
+  const unauthorized = await inspectUnauthorizedRedirect(cdp)
+  console.log(JSON.stringify({ ok: true, outputDir, pages: results, interactions, analytics, arDetail, offline, startupFailure, apiFailures, unauthorized }, null, 2))
 } finally {
   if (socket?.readyState === WebSocket.OPEN) socket.close()
   if (chrome && chrome.exitCode === null) {

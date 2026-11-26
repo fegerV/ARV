@@ -19,8 +19,9 @@ const queryClient = new QueryClient({
   },
 })
 
-createApp(App)
+const app = createApp(App)
   .use(createPinia())
   .use(VueQueryPlugin, { queryClient })
   .use(router)
-  .mount('#app')
+
+void router.isReady().then(() => app.mount('#app'))

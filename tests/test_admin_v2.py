@@ -50,7 +50,8 @@ def _request(path: str = "/admin-v2/settings") -> Request:
 
 
 def test_admin_v2_routes_are_mounted_before_spa_fallback():
-    from app.main import app
+    from app.main import DEFAULT_JSON_RESPONSE, app
+    from fastapi.responses import JSONResponse, ORJSONResponse
 
     paths = set(app.openapi()["paths"])
 
@@ -59,6 +60,116 @@ def test_admin_v2_routes_are_mounted_before_spa_fallback():
     assert "/api/admin-v2/analytics" in paths
     assert "/api/admin-v2/settings/{section}" in paths
     assert any(getattr(route, "path", None) == "/admin-v2/{path:path}" for route in app.routes)
+    assert DEFAULT_JSON_RESPONSE in {JSONResponse, ORJSONResponse}
+
+
+@pytest.mark.asyncio
+async def test_admin_v2_bootstrap_rejects_guest_through_real_asgi_stack():
+    import httpx
+
+    from app.main import app
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/api/admin-v2/bootstrap")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_admin_v2_disabled_flag_hides_spa_and_api(monkeypatch):
+    import httpx
+
+    from app.api.routes.auth import get_current_active_user
+    from app.core.config import settings
+    from app.main import app
+
+    monkeypatch.setattr(settings, "ADMIN_V2_ENABLED", False)
+
+    async def fake_admin():
+        return SimpleNamespace(
+            id=1,
+            email="admin@example.test",
+            full_name="Admin",
+            role="admin",
+            company_id=1,
+            is_super_admin=True,
+            is_active=True,
+        )
+
+    app.dependency_overrides[get_current_active_user] = fake_admin
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            spa = await client.get("/admin-v2/")
+            bootstrap = await client.get("/api/admin-v2/bootstrap")
+    finally:
+        app.dependency_overrides.pop(get_current_active_user, None)
+
+    assert spa.status_code == 404
+    assert bootstrap.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_v2_validation_returns_422_through_real_asgi_stack():
+    import httpx
+
+    from app.api.routes.auth import get_current_active_user
+    from app.main import app
+
+    async def fake_user():
+        return SimpleNamespace(
+            id=7,
+            email="viewer@example.test",
+            full_name="Viewer",
+            role="user",
+            company_id=5,
+            is_super_admin=False,
+            is_active=True,
+        )
+
+    app.dependency_overrides[get_current_active_user] = fake_user
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.get("/api/admin-v2/analytics?days=1")
+    finally:
+        app.dependency_overrides.pop(get_current_active_user, None)
+
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_viewer_mutation_returns_403_through_real_asgi_stack():
+    import httpx
+
+    from app.api.routes.auth import get_current_active_user
+    from app.main import app
+
+    async def fake_viewer():
+        return SimpleNamespace(
+            id=7,
+            email="viewer@example.test",
+            full_name="Viewer",
+            role="user",
+            company_id=5,
+            is_super_admin=False,
+            is_active=True,
+        )
+
+    app.dependency_overrides[get_current_active_user] = fake_viewer
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                "/api/projects",
+                json={"company_id": 5, "name": "Forbidden viewer mutation"},
+            )
+    finally:
+        app.dependency_overrides.pop(get_current_active_user, None)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Permission required: project.manage"
 
 
 def test_login_next_only_accepts_local_admin_destinations():

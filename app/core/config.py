@@ -142,6 +142,28 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = "admin@vertexar.com"
     ADMIN_DEFAULT_PASSWORD: str
     ADMIN_FRONTEND_URL: str = "http://localhost:3000"
+    # Admin v2 stays opt-in until cutover acceptance; legacy /admin remains primary.
+    ADMIN_V2_ENABLED: bool = False
+    ADMIN_V2_COMPANY_IDS: str = ""
+
+    @field_validator("ADMIN_V2_COMPANY_IDS")
+    @classmethod
+    def validate_admin_v2_company_ids(cls, value: str) -> str:
+        for item in (value or "").split(","):
+            item = item.strip()
+            if item and (not item.isdigit() or int(item) < 1):
+                raise ValueError("ADMIN_V2_COMPANY_IDS must contain positive integer IDs")
+        return value
+
+    @property
+    def admin_v2_company_ids(self) -> set[int]:
+        """Tenant allow-list for a gradual Admin v2 rollout; empty means all."""
+        result: set[int] = set()
+        for value in (self.ADMIN_V2_COMPANY_IDS or "").split(","):
+            value = value.strip()
+            if value:
+                result.add(int(value))
+        return result
     
     # Monitoring
     SENTRY_DSN: str = ""
@@ -293,9 +315,10 @@ class Settings(BaseSettings):
 
     def validate_sensitive_defaults(self) -> None:
         """Ensure insecure defaults are not used."""
-        # Always validate SQLite regardless of environment
-        if self.DATABASE_URL and "sqlite" in self.DATABASE_URL.lower():
-            raise ValueError("SQLite is not allowed. Use PostgreSQL for all environments.")
+        # SQLite is allowed only for explicitly disposable test environments.
+        # Development and production must exercise the PostgreSQL code path.
+        if self.DATABASE_URL and "sqlite" in self.DATABASE_URL.lower() and self.ENVIRONMENT.lower() not in {"test", "testing"}:
+            raise ValueError("SQLite is allowed only when ENVIRONMENT=test or testing. Use PostgreSQL otherwise.")
 
         # Validate SECRET_KEY minimum length in all environments
         if len(self.SECRET_KEY) < 32:

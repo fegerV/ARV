@@ -14,7 +14,7 @@ from app.core.storage_providers import get_provider_for_company
 from app.models.storage import StorageConnection
 from app.models.company import Company
 from app.models.user import User
-from app.api.deps_authz import require_company_access
+from app.api.deps_authz import require_company_access, require_permission
 from app.api.routes.auth import get_current_active_user
 from app.schemas.storage import StorageConnectionCreate, StorageUsageStats
 
@@ -152,7 +152,7 @@ async def set_company_storage(
     storage_path: str = None,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("organization.manage")),
 ):
     """Set storage configuration for a company."""
     company = company

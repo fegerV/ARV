@@ -13,6 +13,7 @@ const props = defineProps<{
   content: ARContent
   views30d: number
   busy: string | null
+  editable: boolean
 }>()
 
 const emit = defineEmits<{ regenerate: []; remove: [] }>()
@@ -38,7 +39,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
           <h1>{{ content.order_number }}</h1>
           <p class="hero-customer">{{ content.customer_name || 'Заказчик не указан' }}</p>
         </div>
-        <div class="hero-actions">
+        <div v-if="editable" class="hero-actions">
           <RouterLink class="button button-secondary" :to="`/content/${content.id}/edit`"><Pencil :size="16" /> Изменить</RouterLink>
           <button class="button button-secondary" :disabled="busy === 'regenerate-media'" @click="emit('regenerate')">
             <RefreshCw :size="16" :class="{ spin: busy === 'regenerate-media' }" /> Пересоздать медиа

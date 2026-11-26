@@ -35,7 +35,7 @@
 | AR-объекты | готово | P0 | облачные загрузки и durable jobs |
 | Видеотека | частично | P1 | отдельный список с фильтрами и защитой от удаления |
 | Календарь | частично | P1 | event API и server-side simulator |
-| Ротация | частично | P0 | точный simulator и сброс manifest cache |
+| Ротация | частично | P0 | точный simulator; manifest cache уже сбрасывается |
 | Проекты | готово | P1 | несколько AR-объектов и маркеров на проект |
 | Организации | готово | P0 | ролевая матрица и tenant UI |
 | Клиенты | не реализовано | P1 | Customer/Owner модели и безопасная активация |
@@ -100,8 +100,9 @@ backups, logs.
 2. server-side playback simulator;
 3. conflict warnings;
 4. history of changes;
-5. manifest cache invalidation;
-6. diagnostics: recognition quality only if telemetry exists.
+5. diagnostics: recognition quality only if telemetry exists.
+
+Manifest cache invalidation закрыта 2026-11-26 и не блокирует этап 4.
 
 ### Этап 5 — подготовка будущих модулей
 
@@ -151,8 +152,8 @@ RBAC → Customer/Ownership → Templates → Orders → Billing → AI → Fina
 |---|---|
 | Текущее состояние | аудит завершён; список модулей и приоритетов согласован с кодом |
 | Существующие API | см. `ADMIN-API-MAP.md`; roadmap не добавляет новых контрактов |
-| Необходимые изменения | flags, RBAC, scheduler simulator, cache invalidation, Customer/Order/AI/Billing модели |
-| Зависимости | все десять документов; принятие role matrix и failure-path acceptance |
+| Необходимые изменения | scheduler simulator, Customer/Order/AI/Billing модели; flags, RBAC, cache invalidation и failure-path acceptance закрыты 2026-11-26 |
+| Зависимости | все десять документов; Playwright matrix и telemetry-сравнение до cutover |
 | Приоритет | P0 для базы; P1–P3 для расширений |
 | Риски | преждевременный cutover, фиктивные модули, cross-tenant доступ |
 | Критерии приёмки | каждый модуль имеет владельца, статус, API и тесты до включения флага |

@@ -13,7 +13,7 @@ from app.schemas.project_api import (
     ProjectCreate, ProjectUpdate, ProjectListItem, ProjectDetail,
     ProjectLinks, PaginatedProjectsResponse
 )
-from app.api.deps_authz import require_company_access
+from app.api.deps_authz import require_company_access, require_permission
 from app.api.routes.auth import get_current_active_user
 
 router = APIRouter(tags=["projects"])
@@ -297,7 +297,7 @@ async def list_projects_for_company(
 async def create_project_general(
     project_data: ProjectCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Create a new project"""
     logger = structlog.get_logger()
@@ -372,7 +372,7 @@ async def update_project_general(
     project_id: int,
     project_data: ProjectUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Update project information"""
     logger = structlog.get_logger()
@@ -416,7 +416,7 @@ async def update_project_general(
 async def delete_project_general(
     project_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Delete a project (with dependency checks)"""
     logger = structlog.get_logger()
@@ -456,7 +456,7 @@ async def create_project(
     project_data: ProjectCreate,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Create a new project within a specific company"""
     logger = structlog.get_logger()
@@ -531,7 +531,7 @@ async def update_project(
     project_data: ProjectUpdate,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Update project information within a specific company"""
     logger = structlog.get_logger()
@@ -577,7 +577,7 @@ async def delete_project(
     project_id: int,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_permission("project.manage"))
 ):
     """Delete a project (with dependency checks) within a specific company"""
     logger = structlog.get_logger()

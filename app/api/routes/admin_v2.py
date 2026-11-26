@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps_authz import require_super_admin
+from app.api.deps_authz import permissions_for_user, require_admin_v2_access, require_super_admin
 from app.api.routes.auth import get_current_active_user
 from app.core.database import get_db
 from app.html.i18n import get_request_locale, normalize_locale
@@ -37,7 +37,7 @@ from app.schemas.settings import (
 )
 from app.services.settings_service import SettingsService
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin_v2_access)])
 
 
 def _is_super_admin(user: User) -> bool:
@@ -93,6 +93,8 @@ async def bootstrap(
 ) -> dict:
     """Return the small, non-sensitive payload required to start the SPA."""
     all_settings = await SettingsService(db).get_all_settings()
+    permissions = sorted(permissions_for_user(current_user))
+    is_global_admin = _is_super_admin(current_user)
     return {
         "user": {
             "id": current_user.id,
@@ -107,6 +109,18 @@ async def bootstrap(
             "locale": get_request_locale(request),
             "timezone": all_settings.general.timezone,
         },
+        "permissions": permissions,
+        "flags": {"admin_v2": True},
+        "available_modules": [
+            "dashboard",
+            "companies",
+            "projects",
+            "content",
+            "analytics",
+            "notifications",
+            "storage",
+            *(["backups", "logs", "settings"] if is_global_admin else []),
+        ],
     }
 
 

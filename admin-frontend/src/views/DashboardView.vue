@@ -53,7 +53,7 @@ const backupTone = computed(() => {
       <button class="button button-secondary" :disabled="dashboard.isFetching.value" @click="dashboard.refetch()">
         <RefreshCw :size="16" :class="{ spin: dashboard.isFetching.value }" /> Обновить
       </button>
-      <RouterLink class="button button-primary" to="/content/new"><Plus :size="17" /> Новый AR-контент</RouterLink>
+      <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new"><Plus :size="17" /> Новый AR-контент</RouterLink>
     </PageHeader>
 
     <PageState
@@ -159,7 +159,7 @@ const backupTone = computed(() => {
           <RouterLink class="button button-ghost" to="/content">Открыть все</RouterLink>
         </div>
         <PageState v-if="!data.recent_content.length" empty empty-title="AR-контента ещё нет">
-          <RouterLink class="button button-primary" to="/content/new">Создать первый материал</RouterLink>
+          <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new">Создать первый материал</RouterLink>
         </PageState>
         <div v-else class="table-wrap">
           <table class="data-table">

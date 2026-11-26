@@ -78,6 +78,36 @@ async def test_set_video_active_switches_active_video_and_resets_rotation_state(
 
 
 @pytest.mark.asyncio
+async def test_set_video_active_invalidates_public_manifest(monkeypatch):
+    from app.api.routes import videos
+
+    invalidated: list[str | None] = []
+
+    async def fake_invalidate(unique_id):
+        invalidated.append(unique_id)
+
+    monkeypatch.setattr(videos, "invalidate_manifest", fake_invalidate)
+    ar_content = SimpleNamespace(id=5, unique_id="public-uid", active_video_id=None, rotation_state=3)
+    target_video = SimpleNamespace(id=12, ar_content_id=5, is_active=False)
+    db = _FakeDb(
+        get_map={
+            (videos.ARContent, 5): ar_content,
+            (videos.Video, 12): target_video,
+        }
+    )
+
+    await videos.set_video_active(
+        request=SimpleNamespace(),
+        content_id="5",
+        video_id="12",
+        db=db,
+        current_user=SimpleNamespace(id=1, company_id=1, is_super_admin=True),
+    )
+
+    assert invalidated == ["public-uid"]
+
+
+@pytest.mark.asyncio
 async def test_update_video_subscription_deactivates_expired_active_video():
     from app.api.routes import videos
 

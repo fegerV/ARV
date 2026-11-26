@@ -10,6 +10,9 @@ export interface User {
 export interface Bootstrap {
   user: User
   site: { title: string; locale: string; timezone: string }
+  permissions: string[]
+  flags: Record<string, boolean>
+  available_modules: string[]
 }
 
 export interface Paginated<T> {

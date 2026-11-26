@@ -14,6 +14,7 @@ import VideoPanel from '@/components/ar-content/VideoPanel.vue'
 import PageState from '@/components/PageState.vue'
 import { confirm, toast } from '@/composables/useFeedback'
 import { useArContent } from '@/composables/useArContent'
+import { useSessionStore } from '@/stores/session'
 import type { RotationSchedule } from '@/types'
 
 type Tab = 'overview' | 'videos' | 'rotation'
@@ -25,6 +26,7 @@ const tabs: Array<{ key: Tab; label: string; icon: Component }> = [
 
 const route = useRoute()
 const router = useRouter()
+const session = useSessionStore()
 const id = computed(() => Number(route.params.id))
 const model = useArContent(id)
 const activeTab = ref<Tab>('overview')
@@ -39,6 +41,7 @@ const activeVideoId = computed(() =>
 )
 const analytics = computed(() => model.analytics.data.value?.views_30_days || 0)
 const loading = computed(() => model.detail.isLoading.value || model.videos.isLoading.value)
+const canManage = computed(() => session.hasPermission('content.manage'))
 
 async function removeContent() {
   if (!content.value) return
@@ -100,6 +103,7 @@ async function saveRotation(payload: Record<string, unknown>) {
         :content="content"
         :views30d="analytics"
         :busy="model.busy.value"
+        :editable="canManage"
         @regenerate="model.actions.regenerateMedia()"
         @remove="removeContent"
       />
@@ -133,6 +137,7 @@ async function saveRotation(payload: Record<string, unknown>) {
               :busy="model.busy.value !== null"
               :photo-busy="model.photoBusy.value"
               :photo-progress="model.photoProgress.value"
+              :editable="canManage"
               @validate="model.actions.validateMarker()"
               @regenerate="model.actions.regenerateMedia()"
               @photo="uploadPhoto"
@@ -160,6 +165,7 @@ async function saveRotation(payload: Record<string, unknown>) {
         :active-video-id="activeVideoId"
         :busy="model.busy.value"
         :loading="model.videos.isLoading.value"
+        :editable="canManage"
         @uploaded="uploaded"
         @playback="model.actions.setPlayback($event)"
         @active="model.actions.setActive($event)"
@@ -180,6 +186,7 @@ async function saveRotation(payload: Record<string, unknown>) {
           :calendar="model.calendar.data.value"
           :month="model.calendarMonth.value"
           :busy="model.busy.value"
+          :editable="canManage"
           @save="saveRotation"
           @delete="removeRotation"
           @month="model.calendarMonth.value = $event"

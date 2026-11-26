@@ -1,17 +1,118 @@
+from collections.abc import Callable
 from typing import Optional
 from fastapi import Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.api.routes.auth import get_current_active_user
 from app.models.user import User
 from app.models.company import Company
 
 
+ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
+    "admin": frozenset({
+        "dashboard.read",
+        "organization.manage",
+        "company.read",
+        "project.read",
+        "project.manage",
+        "content.read",
+        "content.manage",
+        "video.manage",
+        "schedule.manage",
+        "analytics.read",
+        "analytics.export",
+        "notification.read",
+        "notification.manage",
+        "storage.read",
+    }),
+    "editor": frozenset({
+        "dashboard.read",
+        "company.read",
+        "project.read",
+        "project.manage",
+        "content.read",
+        "content.manage",
+        "video.manage",
+        "schedule.manage",
+        "analytics.read",
+        "analytics.export",
+        "notification.read",
+        "notification.manage",
+        "storage.read",
+    }),
+    "user": frozenset({
+        "dashboard.read",
+        "company.read",
+        "project.read",
+        "content.read",
+        "analytics.read",
+        "analytics.export",
+        "notification.read",
+        "storage.read",
+    }),
+}
+
+
 def is_super_admin(user: User | None) -> bool:
     """Return True only when the user is explicitly flagged as a super admin."""
     return bool(getattr(user, "is_super_admin", False))
+
+
+def permissions_for_user(user: User | None) -> frozenset[str]:
+    """Resolve the effective permission codes for the current persisted role."""
+    if user is None:
+        return frozenset()
+    if is_super_admin(user):
+        return frozenset({"*"})
+    return ROLE_PERMISSIONS.get(str(getattr(user, "role", "")), frozenset())
+
+
+def user_has_permission(user: User | None, permission: str) -> bool:
+    permissions = permissions_for_user(user)
+    return "*" in permissions or permission in permissions
+
+
+def require_permission(permission: str) -> Callable:
+    """Create a FastAPI dependency that enforces a named backend permission."""
+    def dependency(current_user: User = Depends(get_current_active_user)) -> User:
+        if not user_has_permission(current_user, permission):
+            raise HTTPException(status_code=403, detail=f"Permission required: {permission}")
+        return current_user
+
+    dependency.__name__ = f"require_{permission.replace('.', '_')}"
+    return dependency
+
+
+def admin_v2_access_allowed(
+    user: User | None,
+    *,
+    enabled: bool,
+    company_ids: set[int],
+) -> bool:
+    if not enabled or user is None:
+        return False
+    if is_super_admin(user):
+        return True
+    if not permissions_for_user(user):
+        return False
+    if not company_ids:
+        return True
+    return getattr(user, "company_id", None) in company_ids
+
+
+def require_admin_v2_access(current_user: User = Depends(get_current_active_user)) -> User:
+    """Gate Admin v2 by environment flag and optional tenant allow-list."""
+    if not admin_v2_access_allowed(
+        current_user,
+        enabled=settings.ADMIN_V2_ENABLED,
+        company_ids=settings.admin_v2_company_ids,
+    ):
+        # Hide an unreleased admin surface rather than advertising it with 403.
+        raise HTTPException(status_code=404, detail="Admin v2 is not enabled for this tenant")
+    return current_user
 
 
 def user_can_access_company(user: User | None, company_id: int | None) -> bool:

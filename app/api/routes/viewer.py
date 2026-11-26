@@ -1,5 +1,4 @@
 import asyncio
-import json as _json
 import re
 from pathlib import Path
 from typing import Optional
@@ -15,11 +14,11 @@ from datetime import datetime, timezone, timedelta
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.redis import redis_client
 from app.models.ar_content import ARContent
 from app.models.ar_view_session import ARViewSession
 from app.models.company import Company
 from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, ViewerManifestVideo
+from app.services.manifest_cache import get_manifest, set_manifest
 from app.services.video_scheduler import get_active_video, update_rotation_state
 from app.utils.ar_content import build_public_url
 from app.core.storage_providers import get_provider_for_company
@@ -126,32 +125,16 @@ async def _build_demo_manifest(demo_index: int) -> JSONResponse:
 
 
 # ── Manifest cache helpers ───────────────────────────────────────────
-_MANIFEST_CACHE_TTL = 30  # seconds
-_MANIFEST_CACHE_PREFIX = "manifest:"
-
-
+# Kept as local wrappers so existing tests can monkeypatch them, while the
+# implementation lives in a service shared with the admin mutation routes.
 async def _get_cached_manifest(unique_id: str) -> dict | None:
     """Return cached manifest dict or None."""
-    try:
-        raw = await redis_client.get(f"{_MANIFEST_CACHE_PREFIX}{unique_id}")
-        if raw:
-            return _json.loads(raw)
-    except Exception:
-        # Redis down — fall through to DB
-        pass
-    return None
+    return await get_manifest(unique_id)
 
 
 async def _set_cached_manifest(unique_id: str, payload: dict) -> None:
     """Store manifest dict in Redis with TTL."""
-    try:
-        await redis_client.set(
-            f"{_MANIFEST_CACHE_PREFIX}{unique_id}",
-            _json.dumps(payload, default=str),
-            ex=_MANIFEST_CACHE_TTL,
-        )
-    except Exception:
-        pass  # Redis down — cache miss next time, no big deal
+    await set_manifest(unique_id, payload)
 
 
 def _is_yadisk_ref(path_or_url: str | None) -> bool:

@@ -15,6 +15,7 @@ const props = defineProps<{
   activeVideoId: number | null
   busy: string | null
   loading: boolean
+  editable: boolean
 }>()
 const emit = defineEmits<{
   uploaded: []
@@ -76,7 +77,7 @@ async function onFiles(event: Event) {
   <section class="card video-panel">
     <div class="card-header">
       <div><h2>Видеоматериалы</h2><p>Активное видео, подписки, окна показа и порядок ротации</p></div>
-      <label class="button button-primary upload-button">
+      <label v-if="editable" class="button button-primary upload-button">
         <Upload :size="16" /> {{ uploading ? `Загрузка ${progress}%` : 'Загрузить видео' }}
         <input type="file" accept="video/mp4,video/webm,video/quicktime" multiple @change="onFiles" />
       </label>
@@ -84,7 +85,7 @@ async function onFiles(event: Event) {
 
     <div v-if="videos.length" class="playback-bar">
       <span class="playback-label"><Film :size="16" /> Режим воспроизведения</span>
-      <select class="field" :value="playbackMode" :disabled="busy !== null" @change="changePlayback">
+      <select class="field" :value="playbackMode" :disabled="busy !== null || !editable" @change="changePlayback">
         <option value="manual">Ручной — активное видео</option>
         <option value="sequential">Последовательный</option>
         <option value="cyclic">Циклический</option>
@@ -101,6 +102,7 @@ async function onFiles(event: Event) {
         :video="video"
         :active-video-id="activeVideoId"
         :busy="busy"
+        :editable="editable"
         @active="emit('active', $event)"
         @rotation="emit('rotation', $event)"
         @subscription="emit('subscription', $event)"

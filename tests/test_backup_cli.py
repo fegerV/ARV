@@ -1201,6 +1201,11 @@ def test_shell_scripts_are_syntactically_valid():
     bash = shutil.which("bash")
     if bash is None:  # pragma: no cover - Windows without Git Bash
         pytest.skip("bash is not available")
+    probe = subprocess.run(
+        [bash, "-n"], input="", capture_output=True, text=True, timeout=10
+    )
+    if probe.returncode != 0:  # pragma: no cover - Windows WSL launcher without a distro
+        pytest.skip("bash launcher exists but no working Bash runtime is available")
 
     script_dir = Path(__file__).resolve().parent.parent / "deploy" / "backup"
     scripts = sorted(script_dir.glob("*.sh"))

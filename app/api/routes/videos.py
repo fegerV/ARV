@@ -11,6 +11,8 @@ from app.models.ar_content import ARContent
 from app.models.video_schedule import VideoSchedule as VideoScheduleModel
 from app.models.user import User
 from app.api.routes.auth import get_current_active_user
+from app.api.deps_authz import require_permission
+from app.services.manifest_cache import invalidate_manifest
 from app.schemas.video_schedule import (
     VideoScheduleCreate, VideoScheduleUpdate, VideoSchedule as VideoScheduleSchema,
     VideoSubscriptionUpdate, VideoRotationUpdate, VideoSetActiveResponse,
@@ -189,7 +191,7 @@ async def regenerate_video_thumbnail(
     video_id: int,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ) -> dict:
     """Перегенерация WebP-превью для существующего видео.
 
@@ -213,6 +215,7 @@ async def regenerate_video_thumbnail(
 
     video.status = VideoStatus.PROCESSING
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
 
     background_tasks.add_task(
         _generate_video_thumbnail_task, video.id, video.video_path,
@@ -246,7 +249,7 @@ async def upload_videos(
     videos: list[UploadFile] = File(...),
     background_tasks: BackgroundTasks = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Upload one or multiple videos for AR content.
 
@@ -412,6 +415,7 @@ async def upload_videos(
                     ar_content.active_video_id = video.id
 
             await db.commit()
+            await invalidate_manifest(getattr(ar_content, "unique_id", None))
             await db.refresh(video)
 
             # Enqueue preview generation task.
@@ -547,7 +551,7 @@ async def set_video_active(
     content_id: str,
     video_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Atomically set a video as the active one for AR content."""
     try:
@@ -586,6 +590,7 @@ async def set_video_active(
         ar_content.rotation_state = 0  # Reset rotation state
         
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         
         return VideoSetActiveResponse(
             status="success",
@@ -605,7 +610,7 @@ async def update_video_subscription(
     video_id: str,
     subscription_data: VideoSubscriptionUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Update video subscription end date."""
     try:
@@ -643,6 +648,7 @@ async def update_video_subscription(
                 ar_content.active_video_id = None
         
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         
         return {
             "status": "updated",
@@ -665,7 +671,7 @@ async def update_video_rotation(
     video_id: str,
     rotation_data: VideoRotationUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Update video rotation type and reset rotation state."""
     try:
@@ -705,6 +711,7 @@ async def update_video_rotation(
             ar_content.rotation_state = 0
         
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         
         return {
             "status": "updated",
@@ -725,7 +732,7 @@ async def update_video_active_flag(
     video_id: str,
     active_data: VideoActiveUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Toggle video active flag for rotation/scheduling."""
     import structlog
@@ -755,6 +762,7 @@ async def update_video_active_flag(
             ar_content.active_video_id = None
 
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         await db.refresh(video)
 
         return {
@@ -774,7 +782,7 @@ async def update_playback_mode(
     content_id: str,
     mode_data: VideoPlaybackModeUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Switch playback mode between manual and automatic rotation."""
     import structlog
@@ -832,6 +840,7 @@ async def update_playback_mode(
             ar_content.rotation_state = 0
 
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
 
         return {
             "status": "updated",
@@ -887,7 +896,7 @@ async def create_video_schedule(
     video_id: str,
     schedule_data: VideoScheduleCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("schedule.manage")),
 ):
     """Create a new schedule for a video."""
     try:
@@ -949,6 +958,7 @@ async def create_video_schedule(
         
         db.add(schedule)
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         await db.refresh(schedule)
         
         return schedule
@@ -968,7 +978,7 @@ async def update_video_schedule(
     schedule_id: str,
     schedule_data: VideoScheduleUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("schedule.manage")),
 ):
     """Update an existing schedule."""
     try:
@@ -1036,6 +1046,7 @@ async def update_video_schedule(
             raise HTTPException(status_code=400, detail="Schedule overlaps with existing schedule")
         
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         await db.refresh(schedule)
         
         return schedule
@@ -1054,7 +1065,7 @@ async def delete_video_schedule(
     video_id: str,
     schedule_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("schedule.manage")),
 ):
     """Delete a schedule."""
     try:
@@ -1082,6 +1093,7 @@ async def delete_video_schedule(
     try:
         await db.delete(schedule)
         await db.commit()
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
         
         return {"status": "deleted", "message": f"Schedule {schedule_uuid} deleted"}
         
@@ -1097,7 +1109,7 @@ async def update_video(
     video_id: str,
     payload: dict,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Legacy endpoint - use specific PATCH endpoints instead."""
     try:
@@ -1124,6 +1136,7 @@ async def update_video(
                 raise HTTPException(status_code=400, detail="subscription_end must be an ISO-8601 datetime")
         setattr(v, k, val)
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
     return {"status": "updated"}
 
 
@@ -1132,7 +1145,7 @@ async def delete_video(
     request: Request,
     video_id: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("video.manage")),
 ):
     """Delete a video and all its schedules."""
     try:
@@ -1151,4 +1164,5 @@ async def delete_video(
 
     await db.delete(v)
     await db.commit()
+    await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
     return {"status": "deleted"}

@@ -11,6 +11,7 @@ defineProps<{
   busy: boolean
   photoBusy: boolean
   photoProgress: number
+  editable: boolean
 }>()
 
 const emit = defineEmits<{ validate: []; regenerate: []; photo: [file: File] }>()
@@ -26,7 +27,7 @@ function onPhotoChange(event: Event) {
     <div class="card-header">
       <div><h2>AR-маркер и фото</h2><p>Фото заказчика, качество распознавания и быстрая замена изображения</p></div>
       <div class="marker-actions">
-        <label class="button button-secondary upload-button" :class="{ disabled: photoBusy || busy }">
+        <label v-if="editable" class="button button-secondary upload-button" :class="{ disabled: photoBusy || busy }">
           <Upload :size="16" /> {{ photoBusy ? `Загрузка ${photoProgress}%` : 'Заменить фото' }}
           <input type="file" accept="image/*" :disabled="photoBusy || busy" @change="onPhotoChange" />
         </label>
@@ -63,7 +64,7 @@ function onPhotoChange(event: Event) {
         </template>
         <p v-else class="form-hint">Запустите проверку, чтобы увидеть разрешение и рекомендации по качеству распознавания.</p>
 
-        <button class="button button-secondary" :disabled="busy" @click="emit('regenerate')">
+        <button v-if="editable" class="button button-secondary" :disabled="busy" @click="emit('regenerate')">
           <RefreshCw :size="16" /> Пересоздать превью и маркер
         </button>
       </div>

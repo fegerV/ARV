@@ -11,6 +11,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import { useListState } from '@/composables/useListState'
 import { api, query } from '@/lib/api'
 import { formatDate, formatNumber } from '@/lib/format'
+import { useSessionStore } from '@/stores/session'
 import type { ARContent, OptionsResponse, Paginated } from '@/types'
 
 type SortKey = 'created_at' | 'views' | 'order_number'
@@ -19,6 +20,7 @@ const list = useListState({
   filters: { search: '', company_id: '', project_id: '', status: '', sort: '-created_at' },
   searchKeys: ['search'],
 })
+const session = useSessionStore()
 const { filters, params, setFilter, setPage, setPageSize, reset } = list
 
 const companies = useQuery({
@@ -76,7 +78,7 @@ function sortIcon(key: SortKey) {
       title="AR-контент"
       description="Заказы, портреты, видео, QR-коды и качество распознавания в одном месте."
     >
-      <RouterLink class="button button-primary" to="/content/new"><Plus :size="17" /> Создать материал</RouterLink>
+      <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new"><Plus :size="17" /> Создать материал</RouterLink>
     </PageHeader>
 
     <div class="toolbar">
@@ -114,7 +116,7 @@ function sortIcon(key: SortKey) {
         empty-title="AR-контент не найден"
         empty-text="Измените фильтры или создайте новый материал."
       >
-        <RouterLink class="button button-primary" to="/content/new">Создать материал</RouterLink>
+        <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new">Создать материал</RouterLink>
       </PageState>
       <template v-else-if="content.data.value">
         <div class="table-wrap">
