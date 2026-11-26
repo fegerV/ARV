@@ -1,3 +1,11 @@
+FROM node:24-alpine AS admin-builder
+
+WORKDIR /admin-frontend
+COPY admin-frontend/package.json admin-frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY admin-frontend/ ./
+RUN npm run build
+
 FROM python:3.11-slim
 
 # Установка переменных окружения
@@ -38,6 +46,8 @@ RUN pip install gunicorn uvicorn[standard]
 
 # Копируем исходный код приложения
 COPY . .
+
+COPY --from=admin-builder /static/admin-v2 /app/static/admin-v2
 
 # Ensure templates directory is copied to the container
 COPY ./templates /app/templates

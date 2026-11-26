@@ -304,6 +304,7 @@ from app.api.routes import (  # noqa: E402
     health,
     alerts_ws,
     backups,
+    admin_v2,
 )
 
 # Health must be registered before ar_content (which has greedy /{content_id} under /api)
@@ -321,6 +322,7 @@ app.include_router(videos.router, prefix="/api/videos", tags=["Videos"])
 app.include_router(alerts_ws.router, prefix="/api/ws", tags=["WebSocket"])
 app.include_router(backups.router, prefix="/api/backups", tags=["Backups"])
 app.include_router(ai.router, prefix="/api/ai", tags=["AI Pipeline"])
+app.include_router(admin_v2.router, prefix="/api/admin-v2", tags=["Admin v2"])
 app.include_router(companies.router, prefix="/api", tags=["Companies"])
 app.include_router(projects.router, prefix="/api", tags=["Projects"])
 # ar_content last: has greedy GET /{content_id} that matches any /api/... path
@@ -452,6 +454,20 @@ async def well_known_assetlinks():
         content=statements,
         media_type="application/json",
     )
+
+
+@app.get("/admin-v2", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/admin-v2/{path:path}", response_class=HTMLResponse, include_in_schema=False)
+async def admin_v2_spa(path: str = ""):
+    """Serve the Vue admin entry point, including direct deep links."""
+    del path
+    index_path = Path("static/admin-v2/index.html")
+    if not index_path.exists():
+        return HTMLResponse(
+            "Admin v2 assets are not built. Run npm ci && npm run build in admin-frontend.",
+            status_code=503,
+        )
+    return FileResponse(index_path, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 # Mount static files - StaticFiles will handle 404s automatically

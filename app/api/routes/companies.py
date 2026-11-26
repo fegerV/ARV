@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_
+from sqlalchemy import false, select, func, or_
 import httpx
 import structlog
 
@@ -16,7 +16,7 @@ from app.schemas.company_api import (
     CompanyCreate, CompanyUpdate, CompanyListItem, CompanyDetail,
     CompanyLinks, PaginatedCompaniesResponse
 )
-from app.api.deps_authz import require_company_access
+from app.api.deps_authz import require_company_access, require_super_admin
 from app.api.routes.auth import get_current_active_user
 from app.utils.slug_utils import generate_slug
 from app.utils.token_encryption import token_encryption
@@ -43,8 +43,8 @@ async def list_companies(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    # Validate page_size - only allow 20, 30, 40, 50
-    if page_size not in [20, 30, 40, 50]:
+    # Validate page_size - only allow 20, 30, 40, 50, 100
+    if page_size not in [20, 30, 40, 50, 100]:
         page_size = 20
     """List companies with pagination and filtering"""
     import structlog
@@ -56,9 +56,9 @@ async def list_companies(
 
     if not getattr(current_user, 'is_super_admin', False):
         user_company_id = getattr(current_user, 'company_id', None)
-        if user_company_id is not None:
-            query = query.where(Company.id == user_company_id)
-            count_query = count_query.where(Company.id == user_company_id)
+        tenant_scope = Company.id == user_company_id if user_company_id is not None else false()
+        query = query.where(tenant_scope)
+        count_query = count_query.where(tenant_scope)
 
     # Apply filters
     where_conditions = []
@@ -175,10 +175,14 @@ async def get_company(
 async def create_company(
     company_data: CompanyCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_super_admin)
 ):
     """Create a new company"""
     logger = structlog.get_logger()
+    # HTML handlers also call this function directly, where FastAPI does not
+    # resolve Depends(), so retain an explicit fail-closed check here.
+    if not getattr(current_user, "is_super_admin", False):
+        raise HTTPException(status_code=403, detail="Super admin access required")
     
     # Prevent creating duplicate default company
     DEFAULT_COMPANY_NAMES = ["V-Portal", "Vertex AR", "VertexAR", "v-portal", "vertex-ar", "vertexar"]
@@ -304,10 +308,12 @@ async def delete_company(
     company_id: int,
     company: Company = Depends(require_company_access),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(require_super_admin)
 ):
     """Delete a company (with dependency checks)"""
     logger = structlog.get_logger()
+    if not getattr(current_user, "is_super_admin", False):
+        raise HTTPException(status_code=403, detail="Super admin access required")
     company = company
     
     # Check for dependencies

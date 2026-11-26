@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.api.deps_authz import require_resource_access
 from app.api.routes.auth import get_current_active_user
 from app.models.video_rotation_schedule import VideoRotationSchedule
+from app.models.video_schedule import VideoSchedule
 from app.models.ar_content import ARContent
 
 router = APIRouter()
@@ -256,9 +257,10 @@ async def rotation_calendar(
     current_user=Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return a calendar of planned videos for the given month (YYYY-MM)."""
+    """Return the planned video for each day, following the rotation rules."""
     import calendar as cal_mod
-    from datetime import datetime
+    import random
+    from datetime import date, datetime
 
     from app.models.video import Video
 
@@ -283,6 +285,28 @@ async def rotation_calendar(
         .order_by(Video.rotation_order.asc(), Video.id.asc())
     )
     vids = vids_res.scalars().all()
+    by_id = {video.id: video for video in vids}
+
+    def available(video, day: date) -> bool:
+        if not video or not getattr(video, 'is_active', False):
+            return False
+        end = getattr(video, 'subscription_end', None)
+        return end is None or end.date() >= day
+
+    # Schedule windows live in video_schedules, not on the Video model. Load
+    # them in one query so a calendar month does not cause an N+1 lookup.
+    windows: dict[int, list[tuple[date, date]]] = {}
+    video_ids = list(by_id)
+    if video_ids:
+        windows_res = await db.execute(
+            select(VideoSchedule).where(VideoSchedule.video_id.in_(video_ids))
+        )
+        for window in windows_res.scalars().all():
+            if getattr(window, 'status', 'active') != 'active':
+                continue
+            windows.setdefault(window.video_id, []).append(
+                (window.start_time.date(), window.end_time.date())
+            )
 
     sched_res = await db.execute(
         select(VideoRotationSchedule).where(
@@ -290,23 +314,91 @@ async def rotation_calendar(
         )
     )
     sched = sched_res.scalars().first()
-    seq = sched.video_sequence if sched and sched.video_sequence else [v.id for v in vids]
+
+    def parse_rule_date(value) -> date | None:
+        if not value:
+            return None
+        text = str(value)
+        try:
+            if "T" in text:
+                return datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+            return date.fromisoformat(text[:10])
+        except ValueError:
+            return None
+
+    def date_rule_video(day: date):
+        if not sched or not sched.is_active or not sched.date_rules:
+            return None
+        for rule in sched.date_rules:
+            rule_day = parse_rule_date(rule.get("date"))
+            if rule_day is None:
+                continue
+            matches = (
+                (rule_day.month == day.month and rule_day.day == day.day)
+                if rule.get("recurring")
+                else rule_day == day
+            )
+            if not matches:
+                continue
+            candidate = by_id.get(rule.get("video_id"))
+            if available(candidate, day):
+                return candidate
+        return None
+
+    rotation_active = bool(sched and sched.is_active)
+    rotation_type = sched.rotation_type if rotation_active else None
+    sequence = [by_id[video_id] for video_id in (sched.video_sequence or []) if video_id in by_id] if rotation_active else []
 
     calendar_map = []
-    for d in range(1, days_in_month + 1):
-        day = first_day.replace(day=d)
+    for day_number in range(1, days_in_month + 1):
+        day = first_day.replace(day=day_number).date()
         chosen = None
-        for v in vids:
-            if v.schedule_start and v.schedule_end and v.schedule_start <= day <= v.schedule_end:
-                chosen = v
-                break
-        if not chosen and seq:
-            idx = day.toordinal() % len(seq)
-            vid_id = seq[idx]
-            chosen = next((v for v in vids if v.id == vid_id), None)
+        source = None
+
+        chosen = date_rule_video(day)
+        if chosen:
+            source = "date_rule"
+
+        if not chosen:
+            for video in vids:
+                if available(video, day) and any(start <= day <= end for start, end in windows.get(video.id, [])):
+                    chosen = video
+                    source = "schedule"
+                    break
+
+        if not chosen and rotation_active:
+            if rotation_type in ("fixed", "date_specific") or rotation_type not in (
+                "daily_cycle", "weekly_cycle", "random_daily"
+            ):
+                candidate = by_id.get(sched.default_video_id)
+                if available(candidate, day):
+                    chosen, source = candidate, "rotation_rule"
+            elif rotation_type == "daily_cycle" and sequence:
+                index = (day.timetuple().tm_yday - 1) % len(sequence)
+                candidate = sequence[index]
+                if available(candidate, day):
+                    chosen, source = candidate, "rotation_rule"
+            elif rotation_type == "weekly_cycle" and sequence:
+                candidate = sequence[day.weekday() % len(sequence)]
+                if available(candidate, day):
+                    chosen, source = candidate, "rotation_rule"
+            elif rotation_type == "random_daily" and sequence:
+                candidates = [video for video in sequence if available(video, day)]
+                if candidates:
+                    rng = random.Random(f"{sched.random_seed or 'default'}_{day.isoformat()}")
+                    weights = [getattr(video, 'rotation_weight', 1) or 1 for video in candidates]
+                    chosen = rng.choices(candidates, weights=weights, k=1)[0]
+                    source = "rotation_rule"
+
+        if not chosen:
+            candidate = by_id.get(ar_content.active_video_id)
+            if available(candidate, day):
+                chosen, source = candidate, "active_default"
+
         calendar_map.append({
             "date": day.strftime("%Y-%m-%d"),
             "video_id": chosen.id if chosen else None,
-            "title": chosen.title if chosen else None,
+            "title": chosen.filename if chosen else None,
+            "source": source,
         })
     return {"month": month, "days": calendar_map}

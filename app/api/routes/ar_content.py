@@ -8,7 +8,7 @@ from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Q
 import shutil
 import os
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete as sa_delete, select, func, update as sa_update
+from sqlalchemy import delete as sa_delete, select, func, update as sa_update, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 import structlog
@@ -185,11 +185,30 @@ def validate_file_size(file_size: int, max_size: int) -> bool:
     return file_size <= max_size
 
 
+# Whitelisted sort keys for the admin list. A raw column name from the query
+# string must never reach order_by().
+_AR_CONTENT_SORTS = {
+    "created_at": ARContent.created_at.asc,
+    "-created_at": ARContent.created_at.desc,
+    "updated_at": ARContent.updated_at.asc,
+    "-updated_at": ARContent.updated_at.desc,
+    "views": ARContent.views_count.asc,
+    "-views": ARContent.views_count.desc,
+    "order_number": ARContent.order_number.asc,
+    "-order_number": ARContent.order_number.desc,
+}
+
+
 @router.get("/ar-content", response_model=ARContentList, tags=["AR Content"])
 async def list_all_ar_content(
     request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(100, ge=1, le=1000, description="Number of items per page"),
+    search: str | None = Query(None, max_length=120),
+    status: str | None = Query(None, max_length=50),
+    company_id: int | None = Query(None, ge=1),
+    project_id: int | None = Query(None, ge=1),
+    sort: str = Query("-created_at", pattern=r"^-?[a-z_]+$", max_length=32),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
@@ -201,23 +220,47 @@ async def list_all_ar_content(
     # Calculate offset from page and page_size
     skip = (page - 1) * page_size
     
+    filters = []
+    if search:
+        term = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                ARContent.order_number.ilike(term),
+                ARContent.customer_name.ilike(term),
+                ARContent.customer_phone.ilike(term),
+                ARContent.customer_email.ilike(term),
+            )
+        )
+    if status:
+        filters.append(ARContent.status == status)
+    if company_id is not None:
+        filters.append(ARContent.company_id == company_id)
+    if project_id is not None:
+        filters.append(ARContent.project_id == project_id)
+
     # Count total items
     count_stmt = select(func.count(ARContent.id))
     if not getattr(current_user, 'is_super_admin', False):
         count_stmt = count_stmt.where(ARContent.company_id == getattr(current_user, 'company_id', None))
+    if filters:
+        count_stmt = count_stmt.where(*filters)
     count_result = await db.execute(count_stmt)
     total = count_result.scalar_one()
 
     # Calculate total pages
     total_pages = (total + page_size - 1) // page_size  # Ceiling division
 
-    # Get items with pagination, sorted by created_at DESC (newest first)
+    # Get items with pagination. Sorting is whitelisted; unknown keys fall back
+    # to newest-first instead of being passed to SQLAlchemy.
+    order_column = _AR_CONTENT_SORTS.get(sort, ARContent.created_at.desc)
     stmt = select(ARContent).options(
-        selectinload(ARContent.company), 
+        selectinload(ARContent.company),
         selectinload(ARContent.project)
-    ).order_by(ARContent.created_at.desc()).offset(skip).limit(page_size)
+    ).order_by(order_column(), ARContent.id.desc()).offset(skip).limit(page_size)
     if not getattr(current_user, 'is_super_admin', False):
         stmt = stmt.where(ARContent.company_id == getattr(current_user, 'company_id', None))
+    if filters:
+        stmt = stmt.where(*filters)
     result = await db.execute(stmt)
     items = result.scalars().all()
     
@@ -235,12 +278,28 @@ async def list_all_ar_content_no_slash(
     request: Request,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(100, ge=1, le=1000, description="Number of items per page"),
+    search: str | None = Query(None, max_length=120),
+    status: str | None = Query(None, max_length=50),
+    company_id: int | None = Query(None, ge=1),
+    project_id: int | None = Query(None, ge=1),
+    sort: str = Query("-created_at", pattern=r"^-?[a-z_]+$", max_length=32),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """List all AR content across all companies and projects (route with trailing slash)."""
     # This is just a redirect to the main function
-    return await list_all_ar_content(page=page, page_size=page_size, db=db, current_user=current_user)
+    return await list_all_ar_content(
+        request=request,
+        page=page,
+        page_size=page_size,
+        search=search,
+        status=status,
+        company_id=company_id,
+        project_id=project_id,
+        sort=sort,
+        db=db,
+        current_user=current_user,
+    )
 
 
 @router.get("/companies/{company_id}/projects/{project_id}/ar-content", response_model=ARContentList, tags=["AR Content"])

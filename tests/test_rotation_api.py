@@ -205,37 +205,32 @@ async def test_rotation_calendar_prefers_scheduled_video_then_sequence():
 
     january_second = datetime(2025, 1, 2)
     vids = [
-        SimpleNamespace(
-            id=10,
-            title="Promo",
-            rotation_order=1,
-            schedule_start=january_second,
-            schedule_end=january_second,
-            ar_content_id=5,
-        ),
-        SimpleNamespace(
-            id=20,
-            title="Loop A",
-            rotation_order=2,
-            schedule_start=None,
-            schedule_end=None,
-            ar_content_id=5,
-        ),
-        SimpleNamespace(
-            id=30,
-            title="Loop B",
-            rotation_order=3,
-            schedule_start=None,
-            schedule_end=None,
-            ar_content_id=5,
-        ),
+        SimpleNamespace(id=10, filename="Promo", rotation_order=1, ar_content_id=5, is_active=True, subscription_end=None),
+        SimpleNamespace(id=20, filename="Loop A", rotation_order=2, ar_content_id=5, is_active=True, subscription_end=None),
+        SimpleNamespace(id=30, filename="Loop B", rotation_order=3, ar_content_id=5, is_active=True, subscription_end=None),
     ]
-    sched = SimpleNamespace(video_sequence=[20, 30])
-    ar_content = SimpleNamespace(id=5, company_id=1)
+    windows = [
+        SimpleNamespace(
+            video_id=10,
+            start_time=january_second,
+            end_time=january_second,
+            status="active",
+        )
+    ]
+    sched = SimpleNamespace(
+        rotation_type="daily_cycle",
+        default_video_id=None,
+        date_rules=[],
+        video_sequence=[20, 30],
+        random_seed=None,
+        is_active=True,
+    )
+    ar_content = SimpleNamespace(id=5, company_id=1, active_video_id=None)
     db = _FakeDb(
         get_map={(rotation.ARContent, 5): ar_content},
         execute_results=[
             _FakeScalarsResult(vids),
+            _FakeScalarsResult(windows),
             _FakeScalarsResult([sched]),
         ]
     )
@@ -249,9 +244,57 @@ async def test_rotation_calendar_prefers_scheduled_video_then_sequence():
 
     assert result["month"] == "2025-01"
     assert len(result["days"]) == 31
-    assert result["days"][0] == {"date": "2025-01-01", "video_id": 20, "title": "Loop A"}
-    assert result["days"][1] == {"date": "2025-01-02", "video_id": 10, "title": "Promo"}
-    assert result["days"][2] == {"date": "2025-01-03", "video_id": 20, "title": "Loop A"}
+    assert result["days"][0] == {
+        "date": "2025-01-01", "video_id": 20, "title": "Loop A", "source": "rotation_rule",
+    }
+    assert result["days"][1] == {
+        "date": "2025-01-02", "video_id": 10, "title": "Promo", "source": "schedule",
+    }
+    assert result["days"][2] == {
+        "date": "2025-01-03", "video_id": 20, "title": "Loop A", "source": "rotation_rule",
+    }
+
+
+@pytest.mark.asyncio
+async def test_rotation_calendar_date_rule_overrides_cycle():
+    from app.api.routes import rotation
+
+    vids = [
+        SimpleNamespace(id=10, filename="Loop A", is_active=True, subscription_end=None),
+        SimpleNamespace(id=20, filename="Loop B", is_active=True, subscription_end=None),
+        SimpleNamespace(id=30, filename="Holiday", is_active=True, subscription_end=None),
+    ]
+    sched = SimpleNamespace(
+        rotation_type="daily_cycle",
+        default_video_id=None,
+        date_rules=[{"date": "2025-01-05", "video_id": 30, "recurring": False}],
+        video_sequence=[10, 20, 30],
+        random_seed=None,
+        is_active=True,
+    )
+    db = _FakeDb(
+        get_map={
+            (rotation.ARContent, 5): SimpleNamespace(
+                id=5, company_id=1, active_video_id=None
+            )
+        },
+        execute_results=[
+            _FakeScalarsResult(vids),
+            _FakeScalarsResult([]),
+            _FakeScalarsResult([sched]),
+        ],
+    )
+
+    result = await rotation.rotation_calendar(
+        5,
+        month="2025-01",
+        current_user=SimpleNamespace(is_active=True, is_super_admin=True),
+        db=db,
+    )
+
+    assert result["days"][4] == {
+        "date": "2025-01-05", "video_id": 30, "title": "Holiday", "source": "date_rule",
+    }
 
 
 class _FakeScalarOneOrNoneResult:

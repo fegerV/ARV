@@ -31,6 +31,21 @@ router = APIRouter()
 logger = structlog.get_logger()
 
 
+def _safe_login_next(value: str | None) -> str:
+    """Allow only local admin destinations after authentication."""
+    if not value or not value.startswith("/") or value.startswith("//"):
+        return "/admin"
+    if value == "/admin-v2" or value.startswith("/admin-v2/"):
+        return value
+    if value == "/admin" or value.startswith("/admin/"):
+        return value
+    return "/admin"
+
+
+def _consume_login_next(request: Request) -> str:
+    return _safe_login_next(request.session.pop("login_next", None))
+
+
 def _login_context(request: Request, **extra) -> dict:
     context = {
         "request": request,
@@ -67,6 +82,9 @@ async def _get_html_session_timeout_minutes(db: AsyncSession) -> int:
 @limiter.limit("5/minute")
 async def admin_login_page(request: Request):
     """Admin login page."""
+    requested_next = request.query_params.get("next")
+    if requested_next:
+        request.session["login_next"] = _safe_login_next(requested_next)
     return _render_login(request)
 
 
@@ -222,7 +240,7 @@ async def login_form(
         )
 
         logger.info("user_login_successful", user_id=user.id, email=mask_email(user.email))
-        response = RedirectResponse(url="/admin", status_code=303)
+        response = RedirectResponse(url=_consume_login_next(request), status_code=303)
         create_access_token_cookie(response, access_token, timeout_minutes)
         return response
     except Exception as exc:
@@ -306,7 +324,7 @@ async def login_2fa_verify(
     )
     logger.info("user_login_successful_2fa", user_id=user.id, email=mask_email(user.email))
 
-    response = RedirectResponse(url="/admin", status_code=303)
+    response = RedirectResponse(url=_consume_login_next(request), status_code=303)
     create_access_token_cookie(response, access_token, timeout_minutes)
     return response
 

@@ -7,6 +7,9 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+admin-frontend/node_modules/
+static/admin-v2/
+artifacts/
 downloads/
 eggs/
 .eggs/

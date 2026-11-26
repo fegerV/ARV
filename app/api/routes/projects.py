@@ -1,7 +1,7 @@
 from typing import Dict, Optional, Sequence
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import false, select, func
 import structlog
 
 from app.core.database import get_db
@@ -148,12 +148,14 @@ async def list_projects(
     page: int = Query(default=1, ge=1, description="Page number"),
     page_size: int = Query(default=20, ge=1, le=100, description="Number of items per page"),
     company_id: int | None = Query(default=None, description="Filter by company ID"),
+    search: str | None = Query(default=None, max_length=120, description="Search by project name"),
+    status: str | None = Query(default=None, max_length=20, description="Filter by status"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """List projects with pagination and filtering"""
-    # Validate page_size - only allow 20, 30, 40, 50
-    if page_size not in [20, 30, 40, 50]:
+    # Validate page_size - only allow 20, 30, 40, 50, 100
+    if page_size not in [20, 30, 40, 50, 100]:
        page_size = 20
 
     logger = structlog.get_logger()
@@ -164,15 +166,23 @@ async def list_projects(
 
     if not getattr(current_user, 'is_super_admin', False):
         user_company_id = getattr(current_user, 'company_id', None)
-        if user_company_id is not None:
-            query = query.where(Project.company_id == user_company_id)
-            count_query = count_query.where(Project.company_id == user_company_id)
+        tenant_scope = Project.company_id == user_company_id if user_company_id is not None else false()
+        query = query.where(tenant_scope)
+        count_query = count_query.where(tenant_scope)
 
     # Apply filters
     where_conditions = []
 
     if company_id:
        where_conditions.append(Project.company_id == company_id)
+
+    # Direct handler calls bypass FastAPI's parameter resolution, so a
+    # ``Query`` object may arrive here instead of a string.
+    if isinstance(search, str) and search.strip():
+       where_conditions.append(Project.name.ilike(f"%{search.strip()}%"))
+
+    if isinstance(status, str) and status:
+       where_conditions.append(Project.status == status)
 
     if where_conditions:
        query = query.where(*where_conditions)

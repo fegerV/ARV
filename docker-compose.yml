@@ -6,6 +6,19 @@ networks:
         - subnet: 172.20.0.0/16
 
 services:
+  admin_frontend:
+    image: node:24-alpine
+    working_dir: /workspace/admin-frontend
+    command: sh -c "npm ci --no-audit --no-fund && npm run build -- --watch"
+    volumes:
+      - .:/workspace
+      - admin_frontend_node_modules:/workspace/admin-frontend/node_modules
+    healthcheck:
+      test: ["CMD", "test", "-f", "/workspace/static/admin-v2/index.html"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
   postgres:
     image: postgres:15-alpine
     environment:
@@ -63,6 +76,8 @@ services:
       - LOG_LEVEL=INFO
       - TEMPLATES_DIR=/app/templates  # Add templates directory
     depends_on:
+      admin_frontend:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -78,3 +93,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  admin_frontend_node_modules:

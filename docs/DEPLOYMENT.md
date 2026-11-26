@@ -3,6 +3,7 @@
 ## Требования
 
 - Python 3.11+
+- Node.js 22.12+ и npm (сборка Admin v2 и legacy CSS)
 - PostgreSQL 12+ (продакшен)
 - Docker & Docker Compose (опционально)
 - Nginx (reverse proxy, продакшен)
@@ -19,6 +20,7 @@ cd ARV
 python -m venv venv
 source venv/bin/activate  # Linux/Mac
 pip install -r requirements.txt
+cd admin-frontend && npm ci && npm run build && cd ..
 ```
 
 ### 2. Переменные окружения
@@ -47,6 +49,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ### 4. Проверка
 
 - Админ-панель: http://localhost:8000/admin
+- Новая админ-панель: http://localhost:8000/admin-v2
 - API документация: http://localhost:8000/docs
 - Health check: http://localhost:8000/health
 - Логин: `admin@vertexar.com` / `admin123`
@@ -69,6 +72,7 @@ sudo chown -R arv:arv /opt/arv
 sudo -u arv bash -c 'cd /opt/arv && git clone https://github.com/fegerV/ARV app'
 sudo -u arv bash -c 'cd /opt/arv && python3 -m venv venv'
 sudo -u arv bash -c 'cd /opt/arv/app && source /opt/arv/venv/bin/activate && pip install -r requirements.txt'
+sudo -u arv bash -c 'cd /opt/arv/app/admin-frontend && npm ci && npm run build'
 ```
 
 ### 3. Переменные окружения
@@ -314,6 +318,7 @@ sudo certbot certonly \
 
 ```bash
 sudo -u arv bash -c 'cd /opt/arv/app && git pull'
+sudo -u arv bash -c 'cd /opt/arv/app/admin-frontend && npm ci && npm run build'
 sudo -u arv bash -c 'cd /opt/arv/app && source /opt/arv/venv/bin/activate && pip install -r requirements.txt'
 sudo -u arv bash -c 'cd /opt/arv/app && source /opt/arv/venv/bin/activate && alembic upgrade head'
 # Сборка CSS (Tailwind) — если менялись шаблоны или styles/

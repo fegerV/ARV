@@ -1,0 +1,8 @@
+/* Admin v2 styles are split by concern so a view change does not force a
+   rebuild of the shell/token layer. Import order defines the cascade. */
+@import './styles/tokens.css';
+@import './styles/layout.css';
+@import './styles/components.css';
+@import './styles/views.css';
+@import './styles/ar-detail.css';
+@import './styles/responsive.css';

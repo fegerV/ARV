@@ -40,7 +40,7 @@ async def test_list_companies_clamps_page_size_and_builds_counts():
         ]
     )
 
-    result = await companies.list_companies(page=1, page_size=999, search=None, status=None, db=db, current_user=SimpleNamespace())
+    result = await companies.list_companies(page=1, page_size=999, search=None, status=None, db=db, current_user=SimpleNamespace(is_super_admin=True))
 
     assert result.total == 1
     assert result.page_size == 20
@@ -59,7 +59,7 @@ async def test_create_company_rejects_duplicate_default_name():
     db = _FakeDb(execute_results=[_FakeScalarOneOrNoneResult(SimpleNamespace(id=7, name="Vertex AR"))])
 
     with pytest.raises(HTTPException) as exc_info:
-        await companies.create_company(payload, db, current_user=SimpleNamespace())
+        await companies.create_company(payload, db, current_user=SimpleNamespace(is_super_admin=True))
 
     assert exc_info.value.status_code == 400
     assert "already exists" in exc_info.value.detail
@@ -84,7 +84,7 @@ async def test_create_company_persists_new_company(monkeypatch):
 
     monkeypatch.setattr(companies, "generate_slug", lambda name: "new-co")
 
-    result = await companies.create_company(payload, db, current_user=SimpleNamespace())
+    result = await companies.create_company(payload, db, current_user=SimpleNamespace(is_super_admin=True))
 
     assert db.added is not None
     assert db.added.name == "New Co"
@@ -93,6 +93,22 @@ async def test_create_company_persists_new_company(monkeypatch):
     assert db.refresh_calls == 1
     assert result.name == "New Co"
     assert result.storage_provider == "local"
+
+
+@pytest.mark.asyncio
+async def test_create_company_requires_super_admin():
+    from app.api.routes import companies
+
+    payload = CompanyCreate(name="Tenant escape", storage_provider=StorageProviderType.LOCAL)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await companies.create_company(
+            payload,
+            _FakeDb(),
+            current_user=SimpleNamespace(is_super_admin=False, company_id=1),
+        )
+
+    assert exc_info.value.status_code == 403
 
 
 @pytest.mark.asyncio
