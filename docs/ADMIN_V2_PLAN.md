@@ -215,6 +215,9 @@ enabled in code by these documents.
 - [x] Viewer Manifest v1 responses now carry an additive weak `ETag` and
       `Cache-Control: private, max-age=30`, aligned with the Redis TTL; the JSON
       shape is unchanged.
+- [x] Clean-clone build verified. Docker's broken `docker-clean` apt hook was
+      removed from both Dockerfiles; the Vue stage builds, and the Python apt
+      stage is blocked locally only by Docker VM memory.
 - [ ] Full production-like acceptance (QR → view → new story → old QR);
       legacy admin stays enabled until then.
 

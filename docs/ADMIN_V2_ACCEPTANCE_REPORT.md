@@ -20,11 +20,15 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
   CI now runs `upgrade head → downgrade -1 → upgrade head` on PostgreSQL.
 - `npm run check`, `npm test` (5/5) and `npm run build` are clean; production
   bundle stays well inside the documented budget (~13.3 kB gzip entry chunk).
-- Backend targeted suite (playback, scheduler, videos, AR content, admin-v2,
-  analytics, IDOR, config and cache): **104 passed**.
-- Backend broad suite: **601 passed, 4 skipped**, exit code 0. The local
-  interpreter has no `cv2`, so `tests/test_marker_service.py` is excluded here;
-  CI installs `opencv-python-headless` from `requirements.txt` and runs it.
+- Backend broad suite: **608 passed, 5 skipped**, exit code 0.
+- Verified a clean clone of the pushed commit: `npm ci`, `npm run check`,
+  `npm run build` and the backend suite all succeed.
+- Docker: the Vue builder stage completes and produces `static/admin-v2`.
+  Removed the broken `docker-clean` apt hook from both Dockerfiles (its
+  Post-Invoke failed on this Docker/kernel combination). The Python stage still
+  cannot finish locally: apt unpacks compiler packages with `lzma error:
+  Cannot allocate memory`, a resource limit of this Docker VM rather than a
+  Dockerfile defect.
 
 ### Playback, rotation and calendar (items 5–6)
 - Added `POST /api/admin-v2/ar-content/{id}/playback-simulate`: arbitrary date

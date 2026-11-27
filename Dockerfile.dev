@@ -19,7 +19,9 @@ ENV PYTHONUNBUFFERED=1 \
 RUN useradd -m -u 1000 appuser
 
 # Устанавливаем системные зависимости
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Same apt docker-clean hook issue as the production image.
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     libpq-dev \

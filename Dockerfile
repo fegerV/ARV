@@ -19,7 +19,10 @@ ENV PYTHONUNBUFFERED=1 \
 RUN useradd -m -u 1000 appuser
 
 # Устанавливаем системные зависимости
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# python:3.11-slim ships an apt docker-clean hook whose Post-Invoke fails on
+# some Docker/kernel combinations; drop it before installing system packages.
+RUN rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
     libpq-dev \
