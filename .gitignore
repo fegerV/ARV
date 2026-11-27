@@ -13,8 +13,12 @@ artifacts/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# Root-only Python build directories. Do not ignore nested `lib/` folders:
+# admin-frontend/src/lib/ contains tracked Vue source and unit tests.
+/lib/
+/lib64/
+!admin-frontend/src/lib/
+!admin-frontend/src/lib/**
 parts/
 sdist/
 var/
