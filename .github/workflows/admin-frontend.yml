@@ -1,0 +1,53 @@
+name: Admin v2 (Vue)
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "admin-frontend/**"
+      - ".github/workflows/admin-frontend.yml"
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "admin-frontend/**"
+      - ".github/workflows/admin-frontend.yml"
+
+defaults:
+  run:
+    shell: bash
+    working-directory: admin-frontend
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: admin-frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # A clean checkout previously failed here because the root-level `lib/`
+      # ignore rule also swallowed admin-frontend/src/lib. Keep these checks.
+      - name: Type-check
+        run: npm run check
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests
+        run: npm test
+
+      # Vitest is a dev-only test runner; gate the packages that can reach the
+      # shipped admin bundle. The known Vitest advisories are development-only.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=moderate
