@@ -21,6 +21,29 @@ def test_viewer_routes_are_registered():
     assert "/demo/list" in routes
 
 
+def test_manifest_etag_tracks_only_playback_relevant_fields():
+    from app.api.routes.viewer import _manifest_headers
+
+    payload = {
+        "manifest_version": "1",
+        "unique_id": "u-1",
+        "marker_image_url": "/marker.png",
+        "expires_at": "2027-01-01T00:00:00",
+        "status": "ready",
+        "video": {"id": 1, "video_url": "/old.mp4", "selection_source": "active_default"},
+    }
+    headers = _manifest_headers(payload, "MISS")
+    assert headers["X-Manifest-Version"] == "1"
+    assert headers["X-Cache"] == "MISS"
+    assert headers["Cache-Control"] == "private, max-age=30"
+
+    same = dict(payload, video=dict(payload["video"]))
+    assert _manifest_headers(same, "HIT")["ETag"] == headers["ETag"]
+
+    new_story = dict(payload, video={"id": 2, "video_url": "/new.mp4", "selection_source": "date_rule"})
+    assert _manifest_headers(new_story, "HIT")["ETag"] != headers["ETag"]
+
+
 def test_viewer_helper_functions_cover_expected_cases():
     from app.api.routes import viewer
 
@@ -153,6 +176,31 @@ async def test_manifest_endpoint_rejects_invalid_unique_id():
 
     assert exc_info.value.status_code == 400
     assert exc_info.value.detail == "Invalid unique_id format"
+
+
+@pytest.mark.asyncio
+async def test_manifest_endpoint_does_not_leak_internal_errors(monkeypatch):
+    from app.api.routes import viewer
+
+    async def no_cache(_unique_id):
+        return None
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("secret storage path /srv/private")
+
+    monkeypatch.setattr(viewer, "_get_cached_manifest", no_cache)
+    monkeypatch.setattr(viewer, "_build_manifest", boom)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await viewer.get_viewer_manifest(
+            unique_id=str(uuid4()),
+            request=SimpleNamespace(headers={}, client=None),
+            db=SimpleNamespace(),
+        )
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail == "Manifest generation failed"
+    assert "secret" not in str(exc_info.value.detail)
 
 
 def _make_workspace_temp_dir():

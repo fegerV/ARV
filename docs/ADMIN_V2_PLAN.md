@@ -210,6 +210,11 @@ enabled in code by these documents.
       scope: single-admin workflow, existing 100 MB limit and cleanup).
 - [x] Browser smoke extended to the video library, calendar and playback
       simulator; full CDP run is green on a disposable database.
+- [x] Real-DB acceptance test for the critical cycle (same QR/UUID, new story
+      plays after rescheduling).
+- [x] Viewer Manifest v1 responses now carry an additive weak `ETag` and
+      `Cache-Control: private, max-age=30`, aligned with the Redis TTL; the JSON
+      shape is unchanged.
 - [ ] Full production-like acceptance (QR → view → new story → old QR);
       legacy admin stays enabled until then.
 

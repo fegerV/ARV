@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -430,8 +432,18 @@ async def mobile_analytics_event(payload: dict, request: Request, db: AsyncSessi
 
     Public endpoint (the AR viewer is unauthenticated), rate limited and strictly
     validated. Events never create view sessions, so API calls cannot inflate
-    the unique-visitor count.
+    the unique-visitor count. Signature checking is opt-in for the future
+    V-Portal release and does not affect current clients.
     """
+    if getattr(settings, "ANALYTICS_REQUIRE_SIGNED_EVENTS", False):
+        raw = await request.body()
+        supplied = request.headers.get("X-ARV-Event-Signature") or ""
+        expected = hmac.new(
+            settings.SECRET_KEY.encode("utf-8"), raw, hashlib.sha256
+        ).hexdigest()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            raise HTTPException(status_code=401, detail="Invalid event signature")
+
     event_type = _clean_str(payload.get("event_type"), 40)
     if event_type not in _ALLOWED_EVENT_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported event_type")

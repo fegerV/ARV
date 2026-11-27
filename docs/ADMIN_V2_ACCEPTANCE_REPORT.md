@@ -74,6 +74,14 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
   `unique_sessions` reflects client sessions, not API traffic.
 - Fixed the broken `GET /api/analytics/company/{id}` alias delegation.
 
+### Acceptance cycle (item 12)
+- Added `tests/integration/test_full_cycle.py`: on a real in-memory database it
+  creates an object with a QR/UUID, resolves the original video, adds a second
+  story plus a date-specific rule, then proves that the same `unique_id` and
+  public link resolve the **new** video on the scheduled date while the default
+  story still plays outside it. This is the automated counterpart of the
+  browser smoke journey.
+
 ### Interface (item 9)
 - Brand accent `#00A800` is now the single source of truth (`--brand`) in both
   themes; indigo hardcodes were removed and the design-system doc updated.
@@ -91,19 +99,23 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
 2. **Resumable/chunked uploads and a durable media-processing queue** are not
    implemented. The existing 100 MB limit, partial-file cleanup, retries and
    restic backups remain. Deferred deliberately for a single-admin workflow.
-3. **Manifest cache freshness**: 30 s Redis TTL plus the Android 1-day disk
-   cache means an already-opened app can still show the previous video. No
-   ETag/version handshake exists yet; old apps must remain compatible.
+3. **Manifest cache freshness**: a weak `ETag` and `Cache-Control: max-age=30`
+   were added and match the Redis TTL, but the current Android client does not
+   send `If-None-Match` yet and keeps its 1-day disk cache. An already-opened
+   app can still show the previous video until the V-Portal update.
 4. `cron_expression` is stored and editable but deliberately inert; the UI
    labels it as reserved. Daily/weekly rotation, time-of-day boundaries and
    day filters are executed.
 5. Yandex Disk uploads are retried (2 attempts with backoff) and both upload
    and download now stream in 1 MB chunks with atomic rename and a
    Content-Length check. A content hash/Etag comparison is still not stored.
-6. Only the first selected video gets a local preview in the creation form;
-   upload progress measures bytes, not server-side transcoding.
-7. Public analytics ingest is rate-limited but unsigned; mobile telemetry can
-   still be spoofed until the V-Portal update signs events.
+6. Upload progress measures transferred bytes, not server-side transcoding
+   time (the 120 s XHR timeout bounds the worst case). Each selected video now
+   has its own local preview thumbnail.
+7. Public analytics ingest is rate-limited; HMAC-SHA256 signing is implemented
+   but opt-in (`ANALYTICS_REQUIRE_SIGNED_EVENTS=false`) until the V-Portal
+   update sends `X-ARV-Event-Signature`. The public manifest no longer leaks
+   exception internals in 500 responses.
 8. Playwright (as a separate release gate) has not been executed. The CDP smoke
    passes end-to-end against a disposable SQLite database: 12 page snapshots,
    palette/modal interactions, analytics checks, the full AR-detail journey

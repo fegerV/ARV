@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -219,6 +221,56 @@ async def test_ar_diagnostic_event_returns_ok():
     )
 
     assert result == {"status": "ok"}
+
+
+def _signed_event_request(signature: str | None) -> _FastAPIRequest:
+    body = b'{"event_type": "qr_open"}'
+    headers = [(b"content-type", b"application/json")]
+    if signature:
+        headers.append((b"x-arv-event-signature", signature.encode()))
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/mobile/events",
+        "headers": headers,
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "client": ("127.0.0.1", 12345),
+    }
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return _FastAPIRequest(scope, receive)
+
+
+@pytest.mark.asyncio
+async def test_mobile_events_signature_is_opt_in(monkeypatch):
+    from app.api.routes import analytics
+
+    monkeypatch.setattr(analytics.settings, "ANALYTICS_REQUIRE_SIGNED_EVENTS", True)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await analytics.mobile_analytics_event(
+            {"event_type": "qr_open"}, _signed_event_request(None), _FakeDb()
+        )
+    assert exc_info.value.status_code == 401
+
+    secret = analytics.settings.SECRET_KEY.encode()
+    raw = b'{"event_type": "qr_open"}'
+    valid = hmac.new(secret, raw, hashlib.sha256).hexdigest()
+    with pytest.raises(HTTPException) as exc_info:
+        await analytics.mobile_analytics_event(
+            {"event_type": "not_a_real_event"}, _signed_event_request(valid), _FakeDb()
+        )
+    # A correct signature passes the gate; the bad event_type is then rejected.
+    assert exc_info.value.status_code == 400
 
 
 @pytest.mark.asyncio

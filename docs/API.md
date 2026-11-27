@@ -2342,6 +2342,11 @@ Each event: `date`, `content_id`, `order_number`, `project_id`, `company_id`,
 `video_id`, `filename`, `source`, `warnings[]`. Warnings report overlapping
 schedule windows and subscriptions expiring within 7 days.
 
+The manifest response now carries additive caching headers:
+`ETag: W/"<hash>"` (computed from the playback-relevant fields only) and
+`Cache-Control: private, max-age=30`, matching the server-side Redis TTL.
+Older V-Portal versions ignore them; a future app may send `If-None-Match`.
+
 ### `POST /api/mobile/events`
 
 Public, rate-limited event ingest for the future V-Portal. `event_type` must be
@@ -2350,6 +2355,11 @@ one of `qr_open`, `manifest_request`, `marker_detected`, `video_played`,
 bounded fields: `source`, `recognition_confidence`, `duration_ms`,
 `tracking_quality`. Returns `{"status": "recorded", "event_type": "...", "session_id": "..."}`.
 Events do **not** create view sessions, so API calls cannot inflate unique visitors.
+
+When `ANALYTICS_REQUIRE_SIGNED_EVENTS=true`, the request must carry
+`X-ARV-Event-Signature: <hex HMAC-SHA256 of the raw JSON body with SECRET_KEY>`;
+missing/invalid signatures return `401`. The flag defaults to `false` so the
+currently released mobile app keeps working.
 
 ### `DELETE /api/videos/videos/{video_id}?force=true`
 

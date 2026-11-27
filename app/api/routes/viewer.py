@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Optional
@@ -121,8 +123,44 @@ async def _build_demo_manifest(demo_index: int) -> JSONResponse:
     )
     return JSONResponse(
         content=payload,
-        headers={"X-Manifest-Version": VIEWER_MANIFEST_VERSION, "X-Cache": "DEMO"},
+        headers=_manifest_headers(payload, "DEMO"),
     )
+
+
+def _manifest_etag(payload: dict) -> str:
+    """Stable validator for the playback-relevant parts of a manifest.
+
+    Additive header: older V-Portal versions ignore it, newer ones can send
+    ``If-None-Match`` instead of relying on the 30 s Redis TTL alone.
+    """
+    video = payload.get("video") or {}
+    identity = {
+        "manifest_version": payload.get("manifest_version"),
+        "unique_id": payload.get("unique_id"),
+        "marker_image_url": payload.get("marker_image_url"),
+        "expires_at": payload.get("expires_at"),
+        "status": payload.get("status"),
+        "video_id": video.get("id"),
+        "video_url": video.get("video_url"),
+        "thumbnail_url": video.get("thumbnail_url"),
+        "selection_source": video.get("selection_source"),
+        "schedule_id": video.get("schedule_id"),
+    }
+    digest = hashlib.sha256(
+        json.dumps(identity, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:24]
+    return f'W/"{digest}"'
+
+
+def _manifest_headers(payload: dict, cache_state: str) -> dict[str, str]:
+    return {
+        "X-Manifest-Version": VIEWER_MANIFEST_VERSION,
+        "X-Cache": cache_state,
+        "ETag": _manifest_etag(payload),
+        # Match the server-side TTL so clients do not hold a decision longer
+        # than the admin cache does.
+        "Cache-Control": "private, max-age=30",
+    }
 
 
 # ── Manifest cache helpers ───────────────────────────────────────────
@@ -569,7 +607,7 @@ async def get_viewer_manifest(
             pass  # best-effort
         return JSONResponse(
             content=cached,
-            headers={"X-Manifest-Version": VIEWER_MANIFEST_VERSION, "X-Cache": "HIT"},
+            headers=_manifest_headers(cached, "HIT"),
         )
 
     try:
@@ -586,7 +624,9 @@ async def get_viewer_manifest(
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Manifest generation failed: {type(exc).__name__}: {exc}",
+            # Log the internals, return a stable public message: exception
+            # text can contain storage paths and upstream provider details.
+            detail="Manifest generation failed",
         )
 
 
@@ -743,7 +783,7 @@ async def _build_manifest(
     )
     return JSONResponse(
         content=payload,
-        headers={"X-Manifest-Version": VIEWER_MANIFEST_VERSION, "X-Cache": "MISS"},
+        headers=_manifest_headers(payload, "MISS"),
     )
 
 

@@ -124,6 +124,8 @@
 .creation-actions code { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .creation-actions .link-row { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; }
 .media-check-head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; }
+.media-check-head strong { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
+.check-video { width: 64px; height: 44px; flex: 0 0 auto; border-radius: 7px; background: #000; object-fit: cover; }
 .compact { padding-top: 0; }.sticky-summary { position: sticky; top: 96px; }.checklist { display: flex; flex-direction: column; gap: 12px; }.checklist > div:not(.alert,.upload-progress) { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; }.checklist > div.done { color: var(--positive); }.full-button { width: 100%; }.upload-progress { display: flex; flex-direction: column; gap: 7px; color: var(--muted); font-size: 11px; }.upload-progress > span { display: flex; align-items: center; gap: 6px; }
 .period-select { min-width: 130px; }.analytics-grid { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(280px,.7fr); gap: 18px; margin-top: 18px; }
 .analytics-meta { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; color: var(--muted); font-size: 11px; }

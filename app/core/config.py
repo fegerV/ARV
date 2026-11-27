@@ -145,6 +145,10 @@ class Settings(BaseSettings):
     # Admin v2 stays opt-in until cutover acceptance; legacy /admin remains primary.
     ADMIN_V2_ENABLED: bool = False
     ADMIN_V2_COMPANY_IDS: str = ""
+    # Future V-Portal clients can sign analytics events with HMAC-SHA256 over
+    # the raw JSON body using SECRET_KEY. Off by default so current apps keep
+    # working; enable only when every client sends X-ARV-Event-Signature.
+    ANALYTICS_REQUIRE_SIGNED_EVENTS: bool = False
 
     @field_validator("ADMIN_V2_COMPANY_IDS")
     @classmethod

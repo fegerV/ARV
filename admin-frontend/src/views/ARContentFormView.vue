@@ -19,6 +19,7 @@ type PhotoAnalysis = {
 }
 type VideoCheck = {
   name: string
+  preview?: string
   metadata?: Record<string, unknown> | null
   warnings: string[]
   error?: string
@@ -145,6 +146,7 @@ watch(() => projects.data.value, (data) => {
 
 let objectUrl: string | null = null
 let videoObjectUrl: string | null = null
+const videoUrls: string[] = []
 watch(photo, (file) => {
   if (objectUrl) URL.revokeObjectURL(objectUrl)
   objectUrl = file ? URL.createObjectURL(file) : null
@@ -158,6 +160,7 @@ watch(videos, (files) => {
 onUnmounted(() => {
   if (objectUrl) URL.revokeObjectURL(objectUrl)
   if (videoObjectUrl) URL.revokeObjectURL(videoObjectUrl)
+  videoUrls.forEach((url) => URL.revokeObjectURL(url))
 })
 
 async function onPhotoFile(file: File) {
@@ -193,7 +196,9 @@ async function onVideoFiles(fileList: FileList | File[]) {
       continue
     }
     videos.value = [...videos.value, file]
-    const check: VideoCheck = { name: file.name, warnings: [] }
+    const preview = URL.createObjectURL(file)
+    videoUrls.push(preview)
+    const check: VideoCheck = { name: file.name, preview, warnings: [] }
     videoChecks.value = [...videoChecks.value, check]
     const data = new FormData()
     data.append('video_file', file)
@@ -220,8 +225,11 @@ function normalizeDuration() {
 }
 
 function removeVideo(index: number) {
+  const [removed] = videoChecks.value.splice(index, 1)
+  if (removed?.preview) URL.revokeObjectURL(removed.preview)
+  const position = videoUrls.indexOf(removed?.preview || '')
+  if (position >= 0) videoUrls.splice(position, 1)
   videos.value.splice(index, 1)
-  videoChecks.value.splice(index, 1)
   error.value = ''
 }
 
@@ -348,6 +356,8 @@ function startAnother() {
   created.value = null
   photo.value = null
   videos.value = []
+  videoUrls.forEach((url) => URL.revokeObjectURL(url))
+  videoUrls.length = 0
   videoChecks.value = []
   photoAnalysis.value = null
   error.value = ''
@@ -490,6 +500,7 @@ function startAnother() {
           <div v-if="videoChecks.length" class="card-body compact media-checks">
             <div v-for="(check, index) in videoChecks" :key="`${check.name}-${index}`" class="media-check">
               <div class="media-check-head">
+                <video v-if="check.preview" class="check-video" :src="check.preview" muted preload="metadata" />
                 <strong>{{ check.name }}</strong>
                 <button type="button" class="icon-button danger-icon" aria-label="Убрать видео" @click="removeVideo(index)"><Trash2 :size="14" /></button>
               </div>
