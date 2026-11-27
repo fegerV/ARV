@@ -5,11 +5,29 @@ on:
     branches: [main, develop]
     paths:
       - "admin-frontend/**"
+      # The SPA's types and queries bind to these backend contracts; a change
+      # to one of them must re-run type-check/build/tests just like a UI edit.
+      - "app/api/routes/admin_v2.py"
+      - "app/api/routes/ar_content.py"
+      - "app/api/routes/videos.py"
+      - "app/api/routes/viewer.py"
+      - "app/api/routes/analytics.py"
+      - "app/api/routes/rotation.py"
+      - "app/services/video_scheduler.py"
+      - "app/schemas/ar_content.py"
       - ".github/workflows/admin-frontend.yml"
   pull_request:
     branches: [main, develop]
     paths:
       - "admin-frontend/**"
+      - "app/api/routes/admin_v2.py"
+      - "app/api/routes/ar_content.py"
+      - "app/api/routes/videos.py"
+      - "app/api/routes/viewer.py"
+      - "app/api/routes/analytics.py"
+      - "app/api/routes/rotation.py"
+      - "app/services/video_scheduler.py"
+      - "app/schemas/ar_content.py"
       - ".github/workflows/admin-frontend.yml"
 
 defaults:
