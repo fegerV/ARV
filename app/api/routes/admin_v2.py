@@ -7,12 +7,15 @@ to Jinja rendering.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps_authz import permissions_for_user, require_admin_v2_access, require_super_admin
 from app.api.routes.auth import get_current_active_user
@@ -24,6 +27,8 @@ from app.models.backup import BackupHistory
 from app.models.company import Company
 from app.models.project import Project
 from app.models.user import User
+from app.models.video import Video
+from app.models.video_schedule import VideoSchedule
 from app.models.video_rotation_schedule import VideoRotationSchedule
 from app.schemas.settings import (
     APISettings,
@@ -36,6 +41,7 @@ from app.schemas.settings import (
     StorageSettings,
 )
 from app.services.settings_service import SettingsService
+from app.services.video_scheduler import get_active_video, playback_explanations
 
 router = APIRouter(dependencies=[Depends(require_admin_v2_access)])
 
@@ -116,6 +122,8 @@ async def bootstrap(
             "companies",
             "projects",
             "content",
+            "videos",
+            "calendar",
             "analytics",
             "notifications",
             "storage",
@@ -474,6 +482,293 @@ async def global_search(
             }
             for row in content
         ],
+    }
+
+
+@router.get("/videos")
+async def list_videos(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: str | None = Query(None, max_length=120),
+    status: str | None = Query(None, max_length=50),
+    content_id: int | None = Query(None, ge=1),
+    in_use: bool | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+) -> dict:
+    """Cross-content video library with usage counts for the Vue admin."""
+    company_condition = _tenant_condition(current_user, ARContent)
+    join = Video.ar_content_id == ARContent.id
+
+    filters = []
+    if search:
+        term = f"%{search.strip()}%"
+        filters.append(or_(
+            Video.filename.ilike(term),
+            ARContent.order_number.ilike(term),
+            ARContent.customer_name.ilike(term),
+        ))
+    if status:
+        filters.append(Video.status == status)
+    if content_id is not None:
+        filters.append(Video.ar_content_id == content_id)
+    if in_use is True:
+        used_ids: set[int] = set()
+        visible_stmt = select(ARContent.id)
+        if company_condition is not None:
+            visible_stmt = visible_stmt.where(company_condition)
+        visible_ids = list((await db.execute(visible_stmt)).scalars().all())
+        if visible_ids:
+            rules = (await db.execute(
+                select(VideoRotationSchedule).where(
+                    VideoRotationSchedule.ar_content_id.in_(visible_ids)
+                )
+            )).scalars().all()
+            for rule in rules:
+                if not rule.is_active:
+                    continue
+                if rule.default_video_id:
+                    used_ids.add(int(rule.default_video_id))
+                for entry in rule.video_sequence or []:
+                    try:
+                        used_ids.add(int(entry))
+                    except (TypeError, ValueError):
+                        continue
+                for entry in rule.date_rules or []:
+                    try:
+                        used_ids.add(int(entry.get("video_id")))
+                    except (TypeError, ValueError, AttributeError):
+                        continue
+        filters.append(or_(
+            Video.is_active.is_(True),
+            Video.id.in_(used_ids),
+            select(VideoSchedule.id).where(VideoSchedule.video_id == Video.id).exists(),
+        ))
+
+    count_stmt = select(func.count(Video.id)).join(ARContent, join)
+    if company_condition is not None:
+        count_stmt = count_stmt.where(company_condition)
+    if filters:
+        count_stmt = count_stmt.where(*filters)
+    total = (await db.execute(count_stmt)).scalar_one()
+
+    stmt = (
+        select(Video)
+        .join(ARContent, join)
+        .options(selectinload(Video.ar_content), selectinload(Video.schedules))
+        .order_by(Video.created_at.desc(), Video.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    if company_condition is not None:
+        stmt = stmt.where(company_condition)
+    if filters:
+        stmt = stmt.where(*filters)
+    videos = (await db.execute(stmt)).scalars().all()
+
+    content_ids = [video.ar_content_id for video in videos]
+    rotations: list[VideoRotationSchedule] = []
+    if content_ids:
+        rotations = (await db.execute(
+            select(VideoRotationSchedule)
+            .where(VideoRotationSchedule.ar_content_id.in_(content_ids))
+        )).scalars().all()
+
+    def rotation_usage(video: Video) -> int:
+        count = 0
+        for schedule in rotations:
+            if not schedule.is_active or schedule.ar_content_id != video.ar_content_id:
+                continue
+            if schedule.default_video_id == video.id:
+                count += 1
+            for entry in schedule.video_sequence or []:
+                try:
+                    if int(entry) == video.id:
+                        count += 1
+                        break
+                except (TypeError, ValueError):
+                    continue
+            for entry in schedule.date_rules or []:
+                try:
+                    if int(entry.get("video_id")) == video.id:
+                        count += 1
+                        break
+                except (TypeError, ValueError, AttributeError):
+                    continue
+        return count
+
+    items = []
+    for video in videos:
+        content = video.ar_content
+        schedule_count = len([s for s in (video.schedules or []) if s.status == "active"])
+        rotation_count = rotation_usage(video)
+        items.append({
+            "id": video.id,
+            "ar_content_id": video.ar_content_id,
+            "order_number": content.order_number if content else None,
+            "customer_name": content.customer_name if content else None,
+            "company_id": content.company_id if content else None,
+            "filename": video.filename,
+            "preview_url": video.preview_url,
+            "video_url": video.video_url,
+            "duration": video.duration,
+            "width": video.width,
+            "height": video.height,
+            "size_bytes": video.size_bytes,
+            "mime_type": video.mime_type,
+            "status": video.status,
+            "is_active": bool(video.is_active),
+            "rotation_type": video.rotation_type,
+            "subscription_end": video.subscription_end,
+            "schedules_count": schedule_count,
+            "rotation_count": rotation_count,
+            "in_use": bool(schedule_count or rotation_count or video.is_active),
+        })
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    }
+
+
+class PlaybackSimulationRequest(BaseModel):
+    at: datetime = Field(..., description="Instant to evaluate; naive values are interpreted in `timezone`")
+    timezone: str | None = Field(None, max_length=64)
+
+
+def _admin_timezone(name: str | None) -> ZoneInfo:
+    try:
+        return ZoneInfo(name or "UTC")
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Unknown or invalid timezone")
+
+
+def _utc_iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+@router.post("/ar-content/{content_id}/playback-simulate")
+async def simulate_playback(
+    content_id: int,
+    payload: PlaybackSimulationRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Dry-run playback at an arbitrary instant without changing any state.
+
+    Uses the same server-side resolver as the public viewer manifest, so the
+    simulator cannot disagree with what the app will actually play.
+    """
+    tz = _admin_timezone(payload.timezone)
+    scope = _tenant_condition(current_user, ARContent)
+    visible_stmt = select(ARContent.id).where(ARContent.id == content_id)
+    if scope is not None:
+        visible_stmt = visible_stmt.where(scope)
+    if (await db.execute(visible_stmt)).scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="AR content not found")
+
+    at = payload.at.replace(tzinfo=tz) if payload.at.tzinfo is None else payload.at
+    at_utc = at.astimezone(timezone.utc)
+    result = await get_active_video(content_id, db, at=at_utc, timezone_name=str(tz))
+    video = result["video"] if result else None
+
+    return {
+        "at": _utc_iso(at_utc),
+        "local_date": at.astimezone(tz).date().isoformat(),
+        "timezone": str(tz),
+        "content_id": content_id,
+        "video_id": video.id if video else None,
+        "filename": video.filename if video else None,
+        "source": result["source"] if result else None,
+        "schedule_id": result["schedule_id"] if result else None,
+        "expires_in": result["expires_in"] if result else None,
+        "explanations": playback_explanations(result, at.astimezone(tz).date()),
+        "mutated": False,
+    }
+
+
+@router.get("/calendar/events")
+async def calendar_events(
+    from_: date = Query(..., alias="from"),
+    to: date = Query(...),
+    content_id: int | None = Query(None, ge=1),
+    project_id: int | None = Query(None, ge=1),
+    tz_name: str = Query("UTC", alias="timezone", max_length=64),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Global scheduled-story calendar, resolved by the playback engine."""
+    tz = _admin_timezone(tz_name)
+    if to < from_:
+        raise HTTPException(status_code=400, detail="`to` must not be before `from`")
+    if (to - from_).days > 62:
+        raise HTTPException(status_code=400, detail="Date range must not exceed 63 days")
+
+    scope = _tenant_condition(current_user, ARContent)
+    stmt = select(ARContent).order_by(ARContent.order_number.asc())
+    if scope is not None:
+        stmt = stmt.where(scope)
+    if content_id is not None:
+        stmt = stmt.where(ARContent.id == content_id)
+    if project_id is not None:
+        stmt = stmt.where(ARContent.project_id == project_id)
+    contents = list((await db.execute(stmt.limit(50))).scalars().all())
+
+    events: list[dict] = []
+    for content in contents:
+        windows_stmt = (
+            select(VideoSchedule)
+            .join(Video, VideoSchedule.video_id == Video.id)
+            .where(
+                Video.ar_content_id == content.id,
+                VideoSchedule.status == "active",
+                VideoSchedule.start_time.isnot(None),
+                VideoSchedule.end_time.isnot(None),
+            )
+        )
+        windows = list((await db.execute(windows_stmt)).scalars().all())
+        overlaps = [
+            left for left in windows
+            for right in windows
+            if left.id < right.id
+            and left.video_id != right.video_id
+            and left.start_time < right.end_time
+            and right.start_time < left.end_time
+        ]
+
+        day = from_
+        while day <= to:
+            at_local = datetime.combine(day, time(12, 0), tzinfo=tz)
+            result = await get_active_video(
+                content.id, db, at=at_local.astimezone(timezone.utc), timezone_name=str(tz)
+            )
+            video = result["video"] if result else None
+            warnings: list[str] = []
+            if overlaps:
+                warnings.append("cross-video schedule windows overlap for this object")
+            if result and result.get("expires_in") is not None and result["expires_in"] <= 7:
+                warnings.append(f"video subscription expires in {result['expires_in']} days")
+            events.append({
+                "date": day.isoformat(),
+                "content_id": content.id,
+                "order_number": content.order_number,
+                "project_id": content.project_id,
+                "company_id": content.company_id,
+                "video_id": video.id if video else None,
+                "filename": video.filename if video else None,
+                "source": result["source"] if result else None,
+                "warnings": warnings,
+            })
+            day += timedelta(days=1)
+
+    return {
+        "from": from_.isoformat(),
+        "to": to.isoformat(),
+        "timezone": str(tz),
+        "events": events,
     }
 
 

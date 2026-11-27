@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/vue-query'
 import {
   Activity, Bell, Boxes, Building2, ChartNoAxesCombined, CornerDownLeft, DatabaseBackup,
-  FileClock, FolderKanban, Search, Settings, X,
+  CalendarDays, FileClock, Film, FolderKanban, Search, Settings, X,
 } from '@lucide/vue'
 import type { Component } from 'vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -52,6 +52,8 @@ const navigation: CommandItem[] = [
   { key: 'nav-companies', group: 'Разделы', label: 'Компании', sub: 'Клиенты платформы', icon: Building2, path: '/companies' },
   { key: 'nav-projects', group: 'Разделы', label: 'Проекты', sub: 'Структура контента', icon: FolderKanban, path: '/projects' },
   { key: 'nav-content', group: 'Разделы', label: 'AR-контент', sub: 'Заказы и материалы', icon: Boxes, path: '/content' },
+  { key: 'nav-videos', group: 'Разделы', label: 'Видеотека', sub: 'Файлы и расписания', icon: Film, path: '/videos' },
+  { key: 'nav-calendar', group: 'Разделы', label: 'Календарь', sub: 'Запланированные истории', icon: CalendarDays, path: '/calendar' },
   { key: 'nav-analytics', group: 'Разделы', label: 'Аналитика', sub: 'Просмотры и вовлечённость', icon: ChartNoAxesCombined, path: '/analytics' },
   { key: 'nav-notifications', group: 'Разделы', label: 'Уведомления', sub: 'События платформы', icon: Bell, path: '/notifications' },
   { key: 'nav-storage', group: 'Разделы', label: 'Хранилище', sub: 'Подключения и доступность', icon: DatabaseBackup, path: '/storage' },

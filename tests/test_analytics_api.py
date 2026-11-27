@@ -221,6 +221,51 @@ async def test_ar_diagnostic_event_returns_ok():
     assert result == {"status": "ok"}
 
 
+@pytest.mark.asyncio
+async def test_mobile_events_record_distinct_stage_without_new_session():
+    from app.api.routes import analytics
+
+    session_id = str(uuid4())
+    ar_content = SimpleNamespace(id=15, project_id=3, company_id=2)
+    session = SimpleNamespace(video_played=False)
+    db = _FakeDb(execute_results=[
+        _FakeScalarOneOrNoneResult(ar_content),
+        _FakeScalarOneOrNoneResult(session),
+    ])
+
+    result = await analytics.mobile_analytics_event(
+        {
+            "event_type": "marker_detected",
+            "ar_content_unique_id": str(uuid4()),
+            "session_id": session_id,
+            "recognition_confidence": 0.91,
+        },
+        _mock_request(),
+        db,
+    )
+
+    assert result == {"status": "recorded", "event_type": "marker_detected", "session_id": session_id}
+    assert db.added.event_type == "marker_detected"
+    assert db.added.session_id == session_id
+    assert db.added.data["recognition_confidence"] == 0.91
+    # A stage event never creates an ARViewSession (unique visitor counter).
+    assert not isinstance(db.added, analytics.ARViewSession)
+    assert session.video_played is False
+
+
+@pytest.mark.asyncio
+async def test_mobile_events_reject_unknown_event_type():
+    from app.api.routes import analytics
+
+    with pytest.raises(HTTPException) as exc_info:
+        await analytics.mobile_analytics_event(
+            {"event_type": "api_call", "ar_content_unique_id": str(uuid4())},
+            _mock_request(),
+            _FakeDb(),
+        )
+    assert exc_info.value.status_code == 400
+
+
 class _FakeScalarResult:
     def __init__(self, value):
         self._value = value

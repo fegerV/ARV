@@ -91,7 +91,9 @@ async def test_cycle_video_helpers_select_expected_items(monkeypatch):
         }
     )
     monkeypatch.setattr(video_scheduler, "Video", "video")
-    monkeypatch.setattr(video_scheduler.random, "choices", lambda videos, weights, k: [videos[1]])
+    # Random selection now uses a local RNG so concurrent requests cannot
+    # mutate global process state; patch the class method instead.
+    monkeypatch.setattr(video_scheduler.random.Random, "choices", lambda self, population, weights, k: [population[1]])
 
     daily_rule = SimpleNamespace(id=201, video_sequence=[12, 10], random_seed="seed")
     weekly_rule = SimpleNamespace(id=202, video_sequence=[10, 11])
@@ -177,6 +179,24 @@ async def test_get_next_rotation_video_supports_rotation_types(monkeypatch):
     assert no_video is None
 
 
+def test_rotation_applies_honours_day_filters_and_time_of_day():
+    video_scheduler = _video_scheduler_module()
+    weekday = date(2026, 3, 30)  # Monday
+    rule = SimpleNamespace(day_of_week=0, day_of_month=None, time_of_day="09:00:00")
+    at = datetime(2026, 3, 30, 10, 0, tzinfo=timezone.utc)
+
+    assert video_scheduler.rotation_applies(rule, weekday, at, "UTC") == weekday
+
+    early = datetime(2026, 3, 30, 8, 0, tzinfo=timezone.utc)
+    assert video_scheduler.rotation_applies(rule, weekday, early, "UTC") == weekday - timedelta(days=1)
+
+    wrong_day = SimpleNamespace(day_of_week=2, day_of_month=None, time_of_day=None)
+    assert video_scheduler.rotation_applies(wrong_day, weekday, at, "UTC") is None
+
+    wrong_date = SimpleNamespace(day_of_week=None, day_of_month=1, time_of_day=None)
+    assert video_scheduler.rotation_applies(wrong_date, weekday, at, "UTC") is None
+
+
 @pytest.mark.asyncio
 async def test_get_active_video_returns_none_when_ar_content_missing():
     video_scheduler = _video_scheduler_module()
@@ -218,7 +238,7 @@ async def test_get_active_video_prefers_schedule_then_rotation_then_active_defau
     db_schedule = _FakeDb(get_map={(video_scheduler.ARContent, 1): ar_content})
     db_rotation = _FakeDb(get_map={(video_scheduler.ARContent, 1): ar_content, (video_scheduler.Video, 30): rotation_video})
     db_default = _FakeDb(get_map={(video_scheduler.ARContent, 1): ar_content, (video_scheduler.Video, 20): active_default})
-    monkeypatch.setattr(video_scheduler, "compute_days_remaining", lambda video, _now: {12: 8, 20: 3}[video.id])
+    monkeypatch.setattr(video_scheduler, "compute_days_remaining", lambda video, _now: {11: 30, 12: 8, 20: 3}.get(video.id))
 
     monkeypatch.setattr(video_scheduler, "get_rotation_rule", _async_return(None))
     monkeypatch.setattr(video_scheduler, "get_videos_with_active_schedules", _async_return([schedule_video]))

@@ -143,6 +143,18 @@ export function useArContent(id: Ref<number>) {
         })),
     deleteSchedule: (videoId: number, scheduleId: number) => run(`delete-schedule-${scheduleId}`, 'Окно показа удалено', () =>
       api(`/api/videos/ar-content/${id.value}/videos/${videoId}/schedules/${scheduleId}`, { method: 'DELETE' })),
+    setStatus: (status: string) => {
+      const content = detail.data.value
+      if (!content) return Promise.resolve(undefined)
+      return run(
+        `status-${status}`,
+        status === 'archived' ? 'AR-контент отправлен в архив' : 'Статус обновлён',
+        () => api(
+          `/api/companies/${content.company_id}/projects/${content.project_id}/ar-content/${id.value}`,
+          { method: 'PUT', body: JSON.stringify({ status }) },
+        ),
+      )
+    },
     removeContent: () => run('delete-content', 'AR-контент удалён', () =>
       api(`/api/ar-content/${id.value}`, { method: 'DELETE' })),
     uploadPhoto: async (companyId: number, projectId: number, file: File) => {

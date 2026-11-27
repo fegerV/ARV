@@ -11,9 +11,14 @@
   --text: #162033;
   --muted: #68748a;
   --border: #e2e8f1;
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-soft: #eef2ff;
+  /* Firm brand accent. Keep #00A800 as the single source of truth; the
+     --primary shades below are contrast-safe text/soft-surface variants. */
+  --brand: #00a800;
+  --brand-hover: #008f00;
+  --brand-soft: #e8f7e8;
+  --primary: #008a00;
+  --primary-hover: #007600;
+  --primary-soft: var(--brand-soft);
   --positive: #0f9f6e;
   --warning: #d97706;
   --danger: #dc3f4f;
@@ -32,9 +37,12 @@
   --text: #edf2fc;
   --muted: #9ca8bd;
   --border: #273249;
-  --primary: #818cf8;
-  --primary-hover: #a5b4fc;
-  --primary-soft: #222a4b;
+  --brand: #00a800;
+  --brand-hover: #009000;
+  --brand-soft: #122a16;
+  --primary: #00a800;
+  --primary-hover: #009000;
+  --primary-soft: var(--brand-soft);
   --shadow: 0 16px 40px rgba(0, 0, 0, .2);
 }
 

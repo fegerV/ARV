@@ -8,19 +8,39 @@ Files are stored under ``app:/{base_prefix}/…`` in the application folder.
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
-from typing import Any, Dict, Optional
+from pathlib import Path, PurePosixPath
+from typing import Any, AsyncIterator, Dict, Optional
 
 import httpx
 import structlog
 
 from app.core.storage_providers import StorageProvider
+from app.services.reliability_service import RetryConfig, RetryStrategy, retry
+
+_YD_RETRY = RetryConfig(
+    max_attempts=2,
+    strategy=RetryStrategy.EXPONENTIAL_BACKOFF,
+    base_delay=1.0,
+    max_delay=5.0,
+)
 
 logger = structlog.get_logger()
 
 _DISK_API = "https://cloud-api.yandex.net/v1/disk"
 _DEFAULT_TIMEOUT = 60.0
 _UPLOAD_TIMEOUT = 600.0  # 10 min for large video uploads
+
+
+async def _iter_file_chunks(path: str, chunk_size: int = 1024 * 1024) -> AsyncIterator[bytes]:
+    """Yield a local file in bounded chunks for httpx streaming uploads."""
+    import aiofiles
+
+    async with aiofiles.open(path, "rb") as handle:
+        while True:
+            chunk = await handle.read(chunk_size)
+            if not chunk:
+                break
+            yield chunk
 
 
 def _exception_details(exc: Exception) -> dict[str, object]:
@@ -69,9 +89,12 @@ class YandexDiskStorageProvider(StorageProvider):
     # ------------------------------------------------------------------
 
     def _disk_path(self, relative_path: str) -> str:
-        """Build ``app:/prefix/relative`` path for the Disk API."""
+        """Build ``app:/prefix/relative`` path, rejecting traversal segments."""
         relative_path = relative_path.replace("\\", "/").lstrip("/")
-        return f"app:/{self._base_prefix}/{relative_path}"
+        segments = [part for part in relative_path.split("/") if part]
+        if any(part in {".", ".."} for part in segments):
+            raise ValueError("storage path contains a traversal segment")
+        return f"app:/{self._base_prefix}/{'/'.join(segments)}"
 
     async def _ensure_directory(self, disk_path: str) -> None:
         """Recursively create directories on Disk (mkdir -p equivalent)."""
@@ -99,6 +122,7 @@ class YandexDiskStorageProvider(StorageProvider):
     # StorageProvider interface
     # ------------------------------------------------------------------
 
+    @retry("yandex_disk_upload", config=_YD_RETRY)
     async def save_file(self, source_path: str, destination_path: str) -> str:
         """Upload a local file to Yandex Disk using streaming to avoid loading entire file into memory."""
         disk_path = self._disk_path(destination_path)
@@ -115,20 +139,20 @@ class YandexDiskStorageProvider(StorageProvider):
             resp.raise_for_status()
             upload_url = resp.json()["href"]
 
-            # Step 2: stream the file in chunks
-            with open(source_path, "rb") as fh:
-                file_content = fh.read()
-                upload_resp = await client.put(
-                    upload_url,
-                    content=file_content,
-                    headers={"Content-Type": "application/octet-stream"},
-                    timeout=_UPLOAD_TIMEOUT,
-                )
-                upload_resp.raise_for_status()
+            # Step 2: stream the file in chunks — a 100 MB video must not be
+            # materialised in memory just to upload it.
+            upload_resp = await client.put(
+                upload_url,
+                content=_iter_file_chunks(source_path),
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=_UPLOAD_TIMEOUT,
+            )
+            upload_resp.raise_for_status()
 
         logger.info("yd_file_uploaded", disk_path=disk_path)
         return f"yadisk://{destination_path.replace(chr(92), '/').lstrip('/')}"
 
+    @retry("yandex_disk_bytes_upload", config=_YD_RETRY)
     async def save_file_bytes(self, content: bytes, destination_path: str) -> str:
         """Upload raw bytes (QR code, thumbnail, etc.) to Yandex Disk."""
         disk_path = self._disk_path(destination_path)
@@ -168,17 +192,33 @@ class YandexDiskStorageProvider(StorageProvider):
                 resp.raise_for_status()
                 download_url = resp.json()["href"]
 
-                dl_resp = await client.get(download_url, follow_redirects=True)
-                dl_resp.raise_for_status()
-
+                expected = None
+                import os
                 import aiofiles
-                async with aiofiles.open(local_path, "wb") as fh:
-                    await fh.write(dl_resp.content)
+                destination = Path(local_path)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                temp = destination.with_name(destination.name + ".part")
+                written = 0
+                async with client.stream("GET", download_url, follow_redirects=True) as dl_resp:
+                    dl_resp.raise_for_status()
+                    expected = dl_resp.headers.get("content-length")
+                    async with aiofiles.open(temp, "wb") as fh:
+                        async for chunk in dl_resp.aiter_bytes(1024 * 1024):
+                            await fh.write(chunk)
+                            written += len(chunk)
+                if expected and int(expected) != written:
+                    raise IOError(f"Incomplete download: {written} of {expected} bytes")
+                os.replace(temp, destination)
 
             logger.info("yd_file_downloaded", disk_path=disk_path, local_path=local_path)
             return True
         except Exception as exc:
             logger.error("yd_file_download_failed", disk_path=disk_path, error=str(exc))
+            try:
+                candidate = Path(local_path)
+                candidate.with_name(candidate.name + ".part").unlink(missing_ok=True)
+            except OSError:
+                pass
             return False
 
     async def delete_file(self, storage_path: str) -> bool:

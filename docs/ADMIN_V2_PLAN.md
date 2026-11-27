@@ -145,11 +145,13 @@ enabled in code by these documents.
 - `npm run test`: 5/5 frontend unit tests, including validation, network error
   and upload-timeout messages. Vitest is pinned to `~3.2.7`; 4.1.12 crashed
   before collecting any test in this environment.
-- Backend targeted: 123 passed, 1 skipped across admin-v2, manifest cache, RBAC,
-  config safety, rotation, AR content, videos, viewer, projects, companies,
-  analytics and integration tests.
-- Backend broad: 591 passed, 4 skipped, exit code 0. An aiosqlite engine fixture
-  was converted to async disposal so its non-daemon connection worker no longer
+- Backend targeted (2026-11-27 hardening/follow-up): 104 passed across the
+  playback simulator, scheduler, videos, AR content, admin-v2, analytics, IDOR,
+  config and cache suites.
+- Backend broad: 601 passed, 4 skipped, exit code 0. `tests/test_marker_service.py`
+  is excluded locally because `cv2` is not installed in the isolated interpreter;
+  CI installs it from `requirements.txt`. An aiosqlite engine fixture was
+  converted to async disposal so its non-daemon connection worker no longer
   keeps pytest alive after the summary.
 - `npm run smoke` against a disposable SQLite DB: 10 page snapshots,
   horizontal-overflow assertions at 1440px and 390px, palette/modal
@@ -179,6 +181,37 @@ enabled in code by these documents.
 - Every playback-relevant mutation invalidates `manifest:{unique_id}` through
   `app/services/manifest_cache.py`; Redis outages are logged and never roll back
   an otherwise successful admin save.
+
+### Follow-up (2026-11-27)
+
+- [x] Brand token `#00A800` applied to primary buttons, brand mark, progress
+      and charts in both themes; indigo hardcodes removed.
+- [x] Playback simulator `POST /api/admin-v2/ar-content/{id}/playback-simulate`
+      and its UI in the rotation tab; uses the real resolver, never mutates.
+- [x] Global calendar `GET /api/admin-v2/calendar/events` with conflict/expiry
+      warnings and a Vue workspace; both call `get_active_video`.
+- [x] Scheduler fixes: simulated time drives subscription checks, schedule
+      windows reject expired videos and resolve deterministically, local RNG,
+      cross-content rule videos rejected, null weights tolerated.
+- [x] Video library completed: server-side `in_use` filter, usage counts that
+      include date rules, guided delete with detach, and real styles.
+- [x] PostgreSQL-safe UUID search, fail-closed orphan/tenant checks, public
+      media expiry checks, atomic local writes and traversal rejection.
+- [x] Analytics events separated (`qr_open`, `manifest_request`,
+      `marker_detected`, `video_played`, `view_end`); manifest calls no longer
+      create a fresh session per request.
+- [x] CI Node version aligned with the container (24).
+- [x] Creation success screen with QR PNG/SVG, link copy and AR check; removal
+      of selected videos, remembered-context validation, marker re-analysis on
+      photo replacement; `time_of_day`/day filters executed by rotation.
+- [x] Yandex Disk streaming upload/download with retries, atomic rename and
+      Content-Length verification; path traversal rejected.
+- [ ] Resumable/chunked uploads and a durable processing queue (deferred by
+      scope: single-admin workflow, existing 100 MB limit and cleanup).
+- [x] Browser smoke extended to the video library, calendar and playback
+      simulator; full CDP run is green on a disposable database.
+- [ ] Full production-like acceptance (QR → view → new story → old QR);
+      legacy admin stays enabled until then.
 
 ## Release checklist
 

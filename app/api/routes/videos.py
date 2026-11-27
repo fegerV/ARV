@@ -2,7 +2,7 @@ from typing import List, Optional
 from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_, or_
+from sqlalchemy import func, select, and_, or_
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -10,6 +10,7 @@ from app.core.database import get_db, AsyncSessionLocal
 from app.models.video import Video
 from app.models.ar_content import ARContent
 from app.models.video_schedule import VideoSchedule as VideoScheduleModel
+from app.models.video_rotation_schedule import VideoRotationSchedule
 from app.models.user import User
 from app.api.routes.auth import get_current_active_user
 from app.api.deps_authz import require_permission
@@ -259,7 +260,7 @@ async def regenerate_video_thumbnail(
 
     ar_content = await db.get(ARContent, video.ar_content_id)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this video")
 
     if not video.video_path:
@@ -934,7 +935,7 @@ async def list_video_schedules(
 
     ar_content = await db.get(ARContent, content_uuid)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     stmt = select(VideoScheduleModel).where(VideoScheduleModel.video_id == video_uuid).order_by(VideoScheduleModel.start_time.asc())
@@ -967,7 +968,7 @@ async def create_video_schedule(
 
     ar_content = await db.get(ARContent, content_uuid)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     # Validate time range
@@ -1050,7 +1051,7 @@ async def update_video_schedule(
     
     ar_content = await db.get(ARContent, content_uuid)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
     
     # Get existing schedule
@@ -1137,7 +1138,7 @@ async def delete_video_schedule(
 
     ar_content = await db.get(ARContent, content_uuid)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     # Get existing schedule
@@ -1178,7 +1179,7 @@ async def update_video(
 
     ar_content = await db.get(ARContent, v.ar_content_id)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this video")
 
     for k, val in payload.items():
@@ -1199,10 +1200,11 @@ async def update_video(
 async def delete_video(
     request: Request,
     video_id: str,
+    force: bool = Query(False, description="Detach this video from active/rotation rules before deleting"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission("video.manage")),
 ):
-    """Delete a video and all its schedules."""
+    """Delete a video and its schedules, never leaving dangling references."""
     try:
         video_uuid = int(video_id)
     except (TypeError, ValueError):
@@ -1214,10 +1216,76 @@ async def delete_video(
 
     ar_content = await db.get(ARContent, v.ar_content_id)
     if not getattr(current_user, 'is_super_admin', False):
-        if ar_content and ar_content.company_id != getattr(current_user, 'company_id', None):
+        # An orphaned video must not bypass tenant isolation.
+        if ar_content is None or ar_content.company_id != getattr(current_user, 'company_id', None):
             raise HTTPException(status_code=403, detail="Access denied to this video")
+
+    rules = []
+    if ar_content is not None:
+        rules = list((await db.execute(
+            select(VideoRotationSchedule).where(
+                VideoRotationSchedule.ar_content_id == ar_content.id
+            )
+        )).scalars().all())
+
+    schedule_count = (await db.execute(
+        select(func.count(VideoScheduleModel.id)).where(VideoScheduleModel.video_id == v.id)
+    )).scalar_one()
+
+    def is_used() -> dict:
+        usage = {
+            "active_video": bool(ar_content and ar_content.active_video_id == v.id),
+            "rotation_rules": 0,
+            "schedules": schedule_count,
+        }
+        for rule in rules:
+            if rule.default_video_id == v.id:
+                usage["rotation_rules"] += 1
+            if any(str(entry) == str(v.id) for entry in rule.video_sequence or []):
+                usage["rotation_rules"] += 1
+            if any(
+                str((entry or {}).get("video_id")) == str(v.id)
+                for entry in rule.date_rules or []
+                if isinstance(entry, dict)
+            ):
+                usage["rotation_rules"] += 1
+        return usage
+
+    usage = is_used()
+    if any(usage.values()) and not force:
+        raise HTTPException(
+            status_code=409,
+            detail="Video is used by an AR object and cannot be deleted until it is detached",
+        )
+
+    if any(usage.values()):
+        replacement = None
+        if ar_content is not None:
+            candidates = (await db.execute(
+                select(Video).where(
+                    Video.ar_content_id == ar_content.id,
+                    Video.id != v.id,
+                    Video.is_active.is_(True),
+                ).order_by(Video.rotation_order.asc(), Video.id.asc())
+            )).scalars().all()
+            replacement = next(
+                (candidate for candidate in candidates if not candidate.subscription_end), None
+            )
+        if ar_content is not None and ar_content.active_video_id == v.id:
+            ar_content.active_video_id = replacement.id if replacement else None
+        for rule in rules:
+            if rule.default_video_id == v.id:
+                rule.default_video_id = replacement.id if replacement else None
+            rule.video_sequence = [
+                entry for entry in (rule.video_sequence or []) if str(entry) != str(v.id)
+            ]
+            rule.date_rules = [
+                entry for entry in (rule.date_rules or [])
+                if not (isinstance(entry, dict) and str(entry.get("video_id")) == str(v.id))
+            ]
+        v.is_active = False
 
     await db.delete(v)
     await db.commit()
     await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
-    return {"status": "deleted"}
+    return {"status": "deleted", "detached": any(usage.values())}

@@ -43,6 +43,7 @@ class ArContentResponse(BaseModel):
 
     id: int
     order_number: str
+    unique_id: str | None = None
     project_id: int
     company_id: int
     customer_name: str | None = None
@@ -51,7 +52,12 @@ class ArContentResponse(BaseModel):
     duration_years: int
     views_count: int
     status: str
+    marker_status: str | None = None
     active_video_id: int | None = None
+    videos_count: int = 0
+    active_video_title: str | None = None
+    subscription_end: datetime | None = None
+    rotation_next_change: datetime | None = None
     public_link: str | None = None  # Optional for legacy/incomplete records
     qr_code_url: str | None = None
     photo_url: str | None = None

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, CheckCircle2, Image, Save, Upload, Video } from '@lucide/vue'
+import {
+  ArrowLeft, CheckCircle2, Copy, Download, ExternalLink, Image, QrCode, Save, Trash2, Upload, Video,
+} from '@lucide/vue'
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import PageState from '@/components/PageState.vue'
 import { toast } from '@/composables/useFeedback'
 import { api, upload } from '@/lib/api'
+import { absoluteUrl, copyText } from '@/lib/clipboard'
 import type { ARContent, OptionsResponse } from '@/types'
 
 type PhotoAnalysis = {
@@ -21,6 +24,12 @@ type VideoCheck = {
   error?: string
 }
 type LastContext = { company_id: string; project_id: string }
+type CreatedResult = {
+  id: number
+  order_number: string
+  public_link: string | null
+  qr_code_url: string | null
+}
 
 const LAST_CONTEXT_KEY = 'admin-v2-last-ar-context'
 
@@ -65,6 +74,7 @@ const videoPreviewUrl = ref('')
 const photoAnalysis = ref<PhotoAnalysis | null>(null)
 const videoChecks = ref<VideoCheck[]>([])
 const dragging = ref<'photo' | 'video' | null>(null)
+const created = ref<CreatedResult | null>(null)
 const lastContext = readLastContext()
 const form = reactive({
   company_id: lastContext.company_id,
@@ -114,6 +124,24 @@ watch(() => form.company_id, () => { if (!editing.value) form.project_id = '' })
 watch([() => form.company_id, () => form.project_id], ([companyId, projectId]) => {
   if (!editing.value && companyId && projectId) saveLastContext()
 })
+
+// A remembered company/project can disappear between visits. Never let stale
+// IDs pass the client checklist and fail only on the server.
+watch(() => companies.data.value, (data) => {
+  if (!data || editing.value) return
+  if (form.company_id && !data.items.some((item) => String(item.id) === form.company_id)) {
+    form.company_id = ''
+    form.project_id = ''
+    saveLastContext()
+  }
+}, { immediate: true })
+watch(() => projects.data.value, (data) => {
+  if (!data || editing.value || !form.company_id) return
+  if (form.project_id && !data.items.some((item) => String(item.id) === form.project_id)) {
+    form.project_id = ''
+    saveLastContext()
+  }
+}, { immediate: true })
 
 let objectUrl: string | null = null
 let videoObjectUrl: string | null = null
@@ -185,6 +213,16 @@ async function onVideoFiles(fileList: FileList | File[]) {
 function onVideo(event: Event) {
   const files = (event.target as HTMLInputElement).files
   if (files) void onVideoFiles(files)
+}
+
+function normalizeDuration() {
+  if (!form.duration_years || Number(form.duration_years) < 1) form.duration_years = 30
+}
+
+function removeVideo(index: number) {
+  videos.value.splice(index, 1)
+  videoChecks.value.splice(index, 1)
+  error.value = ''
 }
 
 function onDrag(kind: 'photo' | 'video', event: DragEvent) {
@@ -271,7 +309,7 @@ async function submit() {
       data.append('auto_enhance', String(form.auto_enhance))
       data.append('photo_file', photo.value as File)
       data.append('video_file', videos.value[0] as File)
-      const created = await upload<{ id: number }>(
+      const result = await upload<CreatedResult>(
         `/api/companies/${form.company_id}/projects/${form.project_id}/ar-content`,
         'POST',
         data,
@@ -283,7 +321,7 @@ async function submit() {
         const extra = new FormData()
         rest.forEach((file) => extra.append('videos', file))
         await upload(
-          `/api/videos/ar-content/${created.id}/videos`,
+          `/api/videos/ar-content/${result.id}/videos`,
           'POST',
           extra,
           (value) => { progress.value = value },
@@ -291,9 +329,9 @@ async function submit() {
       }
 
       saveLastContext()
-      toast.success('AR-контент создан — QR-код доступен в карточке')
+      created.value = result
+      toast.success('AR-контент создан — QR-код готов к печати')
       await queryClient.invalidateQueries({ queryKey: ['ar-content'] })
-      await router.replace(`/content/${created.id}`)
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Не удалось сохранить материал'
@@ -302,10 +340,52 @@ async function submit() {
     saving.value = false
   }
 }
+
+const createdPublicUrl = () => absoluteUrl(created.value?.public_link || '')
+const createdQrSvg = () => `/api/ar-content/${created.value?.id}/qr-code.svg`
+
+function startAnother() {
+  created.value = null
+  photo.value = null
+  videos.value = []
+  videoChecks.value = []
+  photoAnalysis.value = null
+  error.value = ''
+  progress.value = 0
+}
 </script>
 
 <template>
   <div>
+    <section v-if="created" class="card creation-success">
+      <div class="card-header">
+        <div><h2><CheckCircle2 :size="18" /> Материал создан</h2><p>Заказ {{ created.order_number }} — QR-код можно печатать прямо сейчас</p></div>
+      </div>
+      <div class="card-body creation-success-body">
+        <div class="creation-qr">
+          <img :src="createdQrSvg()" alt="QR-код публичного сценария" />
+          <span>QR SVG для печати</span>
+        </div>
+        <div class="creation-actions">
+          <p class="field-hint">Старый QR-код не изменится при замене фото или добавлении историй.</p>
+          <div class="link-row">
+            <code :title="createdPublicUrl()">{{ createdPublicUrl() || '—' }}</code>
+            <button class="icon-button" :disabled="!createdPublicUrl()" aria-label="Копировать ссылку" @click="copyText(createdPublicUrl(), 'Ссылка скопирована')"><Copy :size="15" /></button>
+          </div>
+          <div class="row-actions">
+            <a v-if="created.qr_code_url" class="button button-primary" :href="created.qr_code_url" download><Download :size="15" /> QR PNG</a>
+            <a class="button button-secondary" :href="createdQrSvg()" download><Download :size="15" /> QR SVG</a>
+            <a v-if="createdPublicUrl()" class="button button-secondary" :href="createdPublicUrl()" target="_blank"><ExternalLink :size="15" /> Проверить AR</a>
+          </div>
+          <div class="row-actions">
+            <RouterLink class="button button-secondary" :to="`/content/${created.id}`"><QrCode :size="15" /> Открыть карточку</RouterLink>
+            <button class="button button-ghost" type="button" @click="startAnother">Создать ещё</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <template v-else>
     <div class="detail-titlebar">
       <RouterLink class="icon-button" :to="editing ? `/content/${id}` : '/content'" aria-label="Назад">
         <ArrowLeft :size="18" />
@@ -336,7 +416,7 @@ async function submit() {
             </label>
             <label class="form-group">
               <span>Проект *</span>
-              <select v-model="form.project_id" class="field" required>
+              <select v-model="form.project_id" class="field" required :disabled="editing">
                 <option value="" disabled>Выберите проект</option>
                 <option v-for="project in projects.data.value?.items" :key="project.id" :value="project.id">{{ project.name }}</option>
               </select>
@@ -353,7 +433,7 @@ async function submit() {
             <label class="form-group full"><span>Имя заказчика</span><input v-model="form.customer_name" class="field" maxlength="255" placeholder="Необязательно" /></label>
             <label class="form-group"><span>Телефон</span><input v-model="form.customer_phone" class="field" inputmode="tel" /></label>
             <label class="form-group"><span>Email</span><input v-model="form.customer_email" class="field" type="email" /></label>
-            <label class="form-group"><span>Срок подписки, лет</span><input v-model.number="form.duration_years" class="field" type="number" min="1" max="100" /></label>
+            <label class="form-group"><span>Срок подписки, лет</span><input v-model.number="form.duration_years" class="field" type="number" min="1" max="100" @blur="normalizeDuration()" /></label>
             <label v-if="editing" class="form-group">
               <span>Статус</span>
               <select v-model="form.status" class="field">
@@ -409,7 +489,10 @@ async function submit() {
 
           <div v-if="videoChecks.length" class="card-body compact media-checks">
             <div v-for="(check, index) in videoChecks" :key="`${check.name}-${index}`" class="media-check">
-              <strong>{{ check.name }}</strong>
+              <div class="media-check-head">
+                <strong>{{ check.name }}</strong>
+                <button type="button" class="icon-button danger-icon" aria-label="Убрать видео" @click="removeVideo(index)"><Trash2 :size="14" /></button>
+              </div>
               <span v-if="check.metadata">
                 {{ check.metadata.duration ? `${Number(check.metadata.duration).toFixed(1)} с, ` : '' }}
                 {{ check.metadata.width }}×{{ check.metadata.height }} · {{ check.metadata.codec }}
@@ -452,5 +535,6 @@ async function submit() {
         </section>
       </aside>
     </form>
+    </template>
   </div>
 </template>

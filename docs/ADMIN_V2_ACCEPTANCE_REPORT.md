@@ -1,0 +1,110 @@
+# Admin v2 — report of fixes and readiness (2026-11-27)
+
+## Scope
+
+Completion pass over the existing Admin v2 workspace. The legacy `/admin`
+panel and all server-rendered templates are unchanged and remain the rollback
+path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
+
+## What was fixed
+
+### Technical baseline
+- Confirmed `.gitignore` no longer excludes `admin-frontend/src/lib/`; all four
+  lib sources are tracked and every frontend import resolves.
+- Vue CI workflow aligned to Node 24 (matching the container and `engines`).
+- Verified the full Alembic chain applies to an empty database; added and
+  verified a new head revision for analytics events.
+- `npm run check`, `npm test` (5/5) and `npm run build` are clean; production
+  bundle stays well inside the documented budget (~13.3 kB gzip entry chunk).
+- Backend targeted suite (playback, scheduler, videos, AR content, admin-v2,
+  analytics, IDOR, config and cache): **104 passed**.
+- Backend broad suite: **601 passed, 4 skipped**, exit code 0. The local
+  interpreter has no `cv2`, so `tests/test_marker_service.py` is excluded here;
+  CI installs `opencv-python-headless` from `requirements.txt` and runs it.
+
+### Playback, rotation and calendar (items 5–6)
+- Added `POST /api/admin-v2/ar-content/{id}/playback-simulate`: arbitrary date
+  and IANA timezone, tenant-scoped, read-only, returns source/explanations.
+- Added `GET /api/admin-v2/calendar/events`: global scheduled-story calendar
+  driven by the same `get_active_video` resolver as the viewer manifest, with
+  conflict and expiry warnings. Added a Vue workspace and a simulator panel in
+  the AR detail rotation tab.
+- Fixed: simulated time now governs subscription checks; schedule windows
+  reject expired videos and resolve deterministically; cross-content rule
+  videos are rejected; random selection uses a local seeded RNG with null-safe
+  weights; duplicate active schedule rows no longer raise.
+- The legacy monthly calendar is kept for compatibility but is still an
+  approximate date-level mirror (documented).
+
+### AR objects and video library (items 3–4)
+- Finished the in-progress list work: table/card modes, UUID/project search,
+  status filters, video count, active history, next rotation change, expiry
+  and QR quick actions. Fixed PostgreSQL UUID search with a text cast.
+- Video library: real styles, server-side `in_use` filter, date-rule usage
+  counts, and a delete flow that returns `409` with usage details unless
+  `force=true` detaches the video first. Existing QR/UUID/links stay intact.
+- Archive action and status filter are wired end to end.
+- Creation now ends with an actionable success screen: QR SVG/PNG download,
+  absolute public-link copy, "check AR" and "open card" — no need to hunt for
+  the QR after saving.
+- The creation form can remove selected videos, validates remembered
+  company/project IDs against live options, disables the project selector in
+  edit mode and defaults an empty subscription term to 30 years.
+- Photo replacement re-runs marker quality analysis instead of hard-coding
+  `marker_status = ready`; low-quality replacements stay visible in filters.
+- `time_of_day`, `day_of_week` and `day_of_month` now actually drive rotation
+  selection (local-time boundary and day filters). `cron_expression` remains an
+  explicitly labelled reserved field.
+
+### Storage and security (items 1, 7)
+- Local writes are now atomic (`.part` + rename) with a byte-count integrity
+  check; traversal segments are rejected in both local and Yandex Disk paths.
+- Fail-closed tenant checks for orphan videos, the by-UUID content endpoint,
+  notification mark-read and public marker/image expiry/status.
+
+### Analytics (item 8)
+- Added `ar_analytics_events` with distinct stages (`qr_open`,
+  `manifest_request`, `marker_detected`, `video_played`, `view_end`) and
+  `POST /api/mobile/events`.
+- Manifest requests no longer create a fresh `ARViewSession` per HTTP call, so
+  `unique_sessions` reflects client sessions, not API traffic.
+- Fixed the broken `GET /api/analytics/company/{id}` alias delegation.
+
+### Interface (item 9)
+- Brand accent `#00A800` is now the single source of truth (`--brand`) in both
+  themes; indigo hardcodes were removed and the design-system doc updated.
+
+## Remaining issues (not addressed in this pass)
+
+1. **Resumable/chunked uploads and a durable media-processing queue** are not
+   implemented. The existing 100 MB limit, partial-file cleanup, retries and
+   restic backups remain. Deferred deliberately for a single-admin workflow.
+2. **Manifest cache freshness**: 30 s Redis TTL plus the Android 1-day disk
+   cache means an already-opened app can still show the previous video. No
+   ETag/version handshake exists yet; old apps must remain compatible.
+3. `cron_expression` is stored and editable but deliberately inert; the UI
+   labels it as reserved. Daily/weekly rotation, time-of-day boundaries and
+   day filters are executed.
+4. Yandex Disk uploads are retried (2 attempts with backoff) and both upload
+   and download now stream in 1 MB chunks with atomic rename and a
+   Content-Length check. A content hash/Etag comparison is still not stored.
+5. Only the first selected video gets a local preview in the creation form;
+   upload progress measures bytes, not server-side transcoding.
+6. Public analytics ingest is rate-limited but unsigned; mobile telemetry can
+   still be spoofed until the V-Portal update signs events.
+7. Playwright (as a separate release gate) has not been executed. The CDP smoke
+   passes end-to-end against a disposable SQLite database: 12 page snapshots,
+   palette/modal interactions, analytics checks, the full AR-detail journey
+   (including the playback simulator), offline/startup/401/403/422 paths and
+   mobile-overflow assertions. Screenshots are written to
+   `artifacts/admin-v2-qa/`. The smoke needs a free CDP port; set
+   `ARV_QA_DEBUG_PORT` if another Chrome instance already owns `9333`.
+
+## Readiness
+
+Backend is ready for continued V-Portal development: public Viewer Manifest v1,
+UUIDs, deep links, QR codes and public URLs are unchanged; new endpoints are
+additive and documented in `docs/API.md` and `docs/VIDEO-SCHEDULING.md`.
+Do not switch `/admin` to `/admin-v2` or remove legacy templates until the
+full browser acceptance journey (create → QR → view → add story → reschedule →
+old QR plays new video) has been executed on production-like data.

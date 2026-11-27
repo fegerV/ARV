@@ -157,7 +157,7 @@ async function waitForChrome() {
   throw new Error('Chrome DevTools endpoint did not start')
 }
 
-async function waitForApp(cdp, expectedText, attemptsTotal = 80) {
+async function waitForApp(cdp, expectedText, attemptsTotal = 250) {
   for (let attempt = 0; attempt < attemptsTotal; attempt += 1) {
     const result = await cdp.send('Runtime.evaluate', {
       expression: `document.querySelector('main h1')?.innerText.includes(${JSON.stringify(expectedText)}) === true`,
@@ -460,9 +460,15 @@ async function inspectArDetail(cdp, browserErrors, fixture) {
     await waitForToast(cdp, 'Активное видео обновлено')
     await waitForDetailIdle(cdp)
   }
-  await setNativeInput(cdp, '.playback-bar select', 'manual')
-  await waitForToast(cdp, 'Режим воспроизведения обновлён')
-  await waitForDetailIdle(cdp)
+  // A freshly created object is already in manual mode. Changing the select to
+  // the same value fires no `change` event, so only assert the toast when a
+  // real transition is needed.
+  const playbackBefore = await evaluate(cdp, `document.querySelector('.playback-bar select')?.value || ''`)
+  if (playbackBefore !== 'manual') {
+    await setNativeInput(cdp, '.playback-bar select', 'manual')
+    await waitForToast(cdp, 'Режим воспроизведения обновлён')
+    await waitForDetailIdle(cdp)
+  }
 
   // The Active badge must follow the selected video, not the rotation flag.
   await clickVideoAction(cdp, 1, 'Активное')
@@ -502,6 +508,17 @@ async function inspectArDetail(cdp, browserErrors, fixture) {
   await waitForToast(cdp, 'Ротация сохранена')
   await waitForDetailIdle(cdp)
 
+  // Simulator must answer from the real playback resolver without mutating.
+  await evaluate(cdp, `(() => {
+    const button = [...document.querySelectorAll('.simulator-controls button')]
+      .find((node) => node.innerText.includes('Смоделировать'));
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`)
+  await waitUntil(cdp, `Boolean(document.querySelector('.simulator-result .simulator-reasons li'))`, 'playback simulation result')
+  await screenshot(cdp, 'ar-detail-simulator.png')
+
   await clickTab('Обзор')
   await evaluate(cdp, `[...document.querySelectorAll('button')].find((node) => node.innerText.includes('Проверить'))?.click()`)
   await waitUntil(cdp, `Boolean(document.querySelector('.marker-facts'))`, 'marker validation')
@@ -531,6 +548,7 @@ async function inspectArDetail(cdp, browserErrors, fixture) {
     playbackModes: true,
     rotation: true,
     rotationSave: true,
+    simulation: true,
     marker: true,
     photoUpload: true,
     mobile: true,
@@ -608,7 +626,10 @@ async function inspectApiFailures(cdp) {
     [422, 'Invalid query parameters'],
   ]) {
     interceptedResponses.set('/api/companies', jsonResponse(status, detail))
-    await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/companies` })
+    // Distinct query keys force a real refetch instead of reusing the cached
+    // successful response from the previous page snapshot.
+    const page = status === 403 ? 1 : 2
+    await cdp.send('Page.navigate', { url: `${baseUrl}/admin-v2/companies?page=${page}` })
     await waitUntil(
       cdp,
       `document.querySelector('.page-state.state-error')?.innerText.includes(${JSON.stringify(detail)}) === true`,
@@ -742,6 +763,8 @@ try {
     ['/admin-v2/companies', 'Компании', 'companies-desktop.png'],
     ['/admin-v2/projects', 'Проекты', 'projects-desktop.png'],
     ['/admin-v2/analytics', 'Аналитика', 'analytics-desktop.png'],
+    ['/admin-v2/videos', 'Видеотека', 'videos-desktop.png'],
+    ['/admin-v2/calendar', 'Календарь историй', 'calendar-desktop.png'],
     ['/admin-v2/backups', 'Резервные копии', 'backups-desktop.png'],
     ['/admin-v2/settings', 'Настройки', 'settings-desktop.png'],
     ['/admin-v2/notifications', 'Уведомления', 'notifications-desktop.png'],

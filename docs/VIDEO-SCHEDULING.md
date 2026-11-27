@@ -100,7 +100,7 @@ SPA использует `GET /api/rotation/ar-content/{id}/calendar?month=YYYY-
 
 ## 6. Симулятор воспроизведения
 
-### Требуемый контракт (backend, не реализован)
+### Контракт (backend реализован)
 
 ```http
 POST /api/admin-v2/ar-content/{id}/playback-simulate
@@ -122,15 +122,16 @@ POST /api/admin-v2/ar-content/{id}/playback-simulate
 }
 ```
 
-Backend должен:
+Backend:
 
-1. вызвать `get_active_video(ar_content_id, check_date=...)`, а не копировать правила;
-2. вернуть `source` и причину выбора;
-3. работать с timezone IANA и проверять валидность;
-4. быть tenant-scoped и не мутировать состояние ротации.
+1. вызывает `get_active_video(ar_content_id, at=..., timezone_name=...)` — тот же
+   резолвер, что использует публичный манифест; локальной логики выбора нет;
+2. возвращает `source`, `schedule_id`, `expires_in` и `explanations`;
+3. принимает IANA-часовой пояс и отклоняет неизвестный (`400`);
+4. tenant-scoped и гарантированно не мутирует состояние ротации (`mutated: false`).
 
-Vue показывает результат и подсвечивает день в календаре. Локальная логика
-запрещена.
+Vue показывает результат в вкладке «Ротация» карточки AR-объекта. Локальная
+логика выбора в интерфейсе запрещена.
 
 ## 7. Публичная совместимость и кэш
 
@@ -158,8 +159,17 @@ disk cache 1 день. С 2026-11-26 все admin-мутации, влияющи
 - `GET /api/calendar/events?from=&to=&content_id=&project_id=`
 - `POST /api/calendar/events`, `PATCH`, `DELETE`, `POST /simulate`
 
-Пока этих endpoint нет, в V-Portal доступен только существующий monthly
-calendar внутри AR-объекта. Создание/перенос событий не показывается как рабочее.
+Реализован read-only `GET /api/admin-v2/calendar/events?from=&to=&content_id=&project_id=&timezone=`.
+Он обходит объекты арендатора и вызывает тот же `get_active_video`, что и
+плеер, поэтому календарь и воспроизведение не расходятся. Ответ содержит
+`warnings` о пересекающихся окнах разных видео и об истекающей подписке.
+Диапазон ограничен 63 днями, выдача — 50 объектами. Запись событий
+(`POST/PATCH/DELETE`) намеренно не реализована: правила редактируются в
+существующих `/api/videos` и `/api/rotation`.
+
+Legacy `GET /api/rotation/ar-content/{id}/calendar?month=YYYY-MM` сохранён для
+совместимости и по-прежнему является приблизительным зеркалом (дата-граничная
+логика). Новый глобальный календарь — точный.
 
 ## 9. Карточка модуля «Видео и расписания»
 

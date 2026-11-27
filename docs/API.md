@@ -2316,6 +2316,51 @@ curl -X POST "http://localhost:8000/api/oauth/1/create-folder" \
 
 ---
 
+## Admin v2: playback simulator, calendar and analytics events
+
+All `/api/admin-v2/*` routes require the `access_token` cookie, CSRF header and
+`ADMIN_V2_ENABLED=true`. They are tenant-scoped (super admins see all tenants).
+
+### `POST /api/admin-v2/ar-content/{content_id}/playback-simulate`
+
+Dry-run of the exact server-side playback decision. Never mutates rotation state
+or the manifest cache.
+
+```json
+{ "at": "2026-12-31T18:30:00+03:00", "timezone": "Europe/Moscow" }
+```
+
+Response: `at` (UTC, `Z`), `local_date`, `timezone`, `content_id`, `video_id`,
+`filename`, `source`, `schedule_id`, `expires_in`, `explanations[]`, `mutated: false`.
+Invalid IANA timezone → `400`; foreign/unknown content → `404`.
+
+### `GET /api/admin-v2/calendar/events`
+
+Query: `from=YYYY-MM-DD`, `to=YYYY-MM-DD`, optional `content_id`, `project_id`,
+`timezone` (IANA, default `UTC`). Range limited to 63 days, 50 objects.
+Each event: `date`, `content_id`, `order_number`, `project_id`, `company_id`,
+`video_id`, `filename`, `source`, `warnings[]`. Warnings report overlapping
+schedule windows and subscriptions expiring within 7 days.
+
+### `POST /api/mobile/events`
+
+Public, rate-limited event ingest for the future V-Portal. `event_type` must be
+one of `qr_open`, `manifest_request`, `marker_detected`, `video_played`,
+`view_end`; requires `ar_content_unique_id` or a UUID `session_id`. Optional
+bounded fields: `source`, `recognition_confidence`, `duration_ms`,
+`tracking_quality`. Returns `{"status": "recorded", "event_type": "...", "session_id": "..."}`.
+Events do **not** create view sessions, so API calls cannot inflate unique visitors.
+
+### `DELETE /api/videos/videos/{video_id}?force=true`
+
+Returns `409` when the video is still active or referenced by a rotation rule.
+With `force=true` the server detaches it from `active_video_id` and rotation
+rules (choosing another active video where possible), clears `is_active`, then
+deletes the video and cascades its schedule windows. The public QR/UUID/link are
+unchanged.
+
+---
+
 ## Public
 
 ### Get Public AR Content

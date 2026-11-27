@@ -105,7 +105,13 @@ async def test_regenerate_video_thumbnail_queues_background_task():
     db = _FakeDb(get_map={(videos.Video, 10): video})
     background_tasks = BackgroundTasks()
 
-    result = await videos.regenerate_video_thumbnail(request=SimpleNamespace(), video_id=10, background_tasks=background_tasks, db=db, current_user=SimpleNamespace(id=1))
+    result = await videos.regenerate_video_thumbnail(
+        request=SimpleNamespace(),
+        video_id=10,
+        background_tasks=background_tasks,
+        db=db,
+        current_user=SimpleNamespace(id=1, is_super_admin=True),
+    )
 
     assert result == {"status": "processing", "video_id": 10}
     assert video.status == videos.VideoStatus.PROCESSING

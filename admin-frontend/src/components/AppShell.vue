@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/vue-query'
 import {
   Activity, Bell, Boxes, Building2, ChartNoAxesCombined, ChevronDown, DatabaseBackup,
-  FileClock, FolderKanban, HelpCircle, LogOut, Menu, Moon, Search, Settings, Sun, X,
+  CalendarDays, FileClock, Film, FolderKanban, HelpCircle, LogOut, Menu, Moon, Search, Settings, Sun, X,
 } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
@@ -33,6 +33,8 @@ const primary = [
   { to: '/companies', label: 'Компании', icon: Building2 },
   { to: '/projects', label: 'Проекты', icon: FolderKanban },
   { to: '/content', label: 'AR-контент', icon: Boxes },
+  { to: '/videos', label: 'Видеотека', icon: Film },
+  { to: '/calendar', label: 'Календарь', icon: CalendarDays },
   { to: '/analytics', label: 'Аналитика', icon: ChartNoAxesCombined },
   { to: '/notifications', label: 'Уведомления', icon: Bell },
 ]

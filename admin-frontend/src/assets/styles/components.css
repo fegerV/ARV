@@ -1,8 +1,8 @@
 .button { display: inline-flex; min-height: 40px; cursor: pointer; align-items: center; justify-content: center; gap: 8px; padding: 0 15px; border: 1px solid transparent; border-radius: 10px; font-size: 13px; font-weight: 700; transition: .18s ease; }
 .button:hover:not(:disabled) { transform: translateY(-1px); }
 .button:disabled { cursor: not-allowed; opacity: .55; }
-.button-primary { background: var(--primary); color: white; box-shadow: 0 8px 18px color-mix(in srgb, var(--primary) 22%, transparent); }
-.button-primary:hover:not(:disabled) { background: var(--primary-hover); }
+.button-primary { background: var(--brand); color: #fff; box-shadow: 0 8px 18px color-mix(in srgb, var(--brand) 22%, transparent); }
+.button-primary:hover:not(:disabled) { background: var(--brand-hover); }
 .button-secondary { border-color: var(--border); background: var(--surface); }
 .button-danger { border-color: color-mix(in srgb, var(--danger) 25%, var(--border)); background: color-mix(in srgb, var(--danger) 9%, var(--surface)); color: var(--danger); }
 .button-ghost { background: transparent; color: var(--muted); }

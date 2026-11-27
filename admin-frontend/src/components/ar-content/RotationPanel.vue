@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, CalendarRange, Plus, RotateCw, Trash2 } from '@lucide/vue'
-import { computed, reactive, watch } from 'vue'
+import { ArrowDown, ArrowUp, CalendarRange, Play, Plus, RotateCw, Trash2 } from '@lucide/vue'
+import { computed, reactive, ref, watch } from 'vue'
 
 import StatusBadge from '@/components/StatusBadge.vue'
-import type { RotationDateRule, RotationResponse, VideoItem } from '@/types'
+import { api } from '@/lib/api'
+import type { PlaybackSimulation, RotationDateRule, RotationResponse, VideoItem } from '@/types'
 
 type CalendarDay = {
   date: string
@@ -20,6 +21,7 @@ const sourceLabels: Record<string, string> = {
 }
 
 const props = defineProps<{
+  contentId: number
   rotation?: RotationResponse
   videos: VideoItem[]
   calendar?: { month: string; days: CalendarDay[] }
@@ -86,6 +88,33 @@ function moveVideo(index: number, delta: number) {
 
 function addRule() {
   form.date_rules.push({ date: '', video_id: props.videos[0]?.id || 0, recurring: false })
+}
+
+const simulationAt = ref(new Date().toISOString().slice(0, 16))
+const simulationTz = ref(
+  Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+)
+const simulation = ref<PlaybackSimulation | null>(null)
+const simulationError = ref('')
+const simulationBusy = ref(false)
+
+async function simulate() {
+  simulationBusy.value = true
+  simulationError.value = ''
+  simulation.value = null
+  try {
+    simulation.value = await api<PlaybackSimulation>(
+      `/api/admin-v2/ar-content/${props.contentId}/playback-simulate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ at: new Date(simulationAt.value).toISOString(), timezone: simulationTz.value }),
+      },
+    )
+  } catch (error) {
+    simulationError.value = error instanceof Error ? error.message : 'Не удалось смоделировать воспроизведение'
+  } finally {
+    simulationBusy.value = false
+  }
 }
 
 function save() {
@@ -186,7 +215,7 @@ function save() {
       <div class="rotation-block">
         <div class="rotation-block-head"><strong>Дополнительные параметры</strong></div>
         <div class="form-grid">
-          <label class="form-group"><span>Cron-выражение</span><input v-model="form.cron_expression" class="field" placeholder="0 9 * * *" /></label>
+          <label class="form-group"><span>Cron-выражение <small class="muted">(зарезервировано)</small></span><input v-model="form.cron_expression" class="field" placeholder="0 9 * * *" /></label>
           <label class="form-group"><span>Время смены</span><input v-model="form.time_of_day" class="field" type="time" /></label>
           <label class="form-group"><span>День недели (0–6)</span><input v-model.number="form.day_of_week" class="field" type="number" min="0" max="6" /></label>
           <label class="form-group"><span>День месяца (1–31)</span><input v-model.number="form.day_of_month" class="field" type="number" min="1" max="31" /></label>
@@ -221,6 +250,33 @@ function save() {
         </div>
       </div>
       <p v-if="!calendar?.days.length" class="form-hint">Календарь пока не сформирован.</p>
+    </div>
+
+    <div class="card-body simulator-panel">
+      <div class="card-header compact-header">
+        <div><h3><Play :size="16" /> Симулятор воспроизведения</h3><p>Проверьте, что покажет старый QR-код в выбранное время.</p></div>
+      </div>
+      <div class="toolbar simulator-controls">
+        <label class="form-group"><span>Дата и время</span><input v-model="simulationAt" class="field" type="datetime-local" /></label>
+        <label class="form-group"><span>Часовой пояс (IANA)</span><input v-model="simulationTz" class="field" type="text" placeholder="Europe/Moscow" /></label>
+        <button class="button button-primary" :disabled="simulationBusy" @click="simulate"><Play :size="15" /> Смоделировать</button>
+      </div>
+      <p v-if="simulationError" class="alert alert-error">{{ simulationError }}</p>
+      <div v-if="simulation" class="simulator-result">
+        <div class="simulator-result-head">
+          <strong>{{ simulation.filename || 'Видео не выбрано' }}</strong>
+          <StatusBadge :status="simulation.source ? 'active' : 'inactive'" />
+        </div>
+        <div class="simulator-facts">
+          <span>Момент: {{ simulation.at }} ({{ simulation.timezone }})</span>
+          <span>Правило: {{ sourceLabels[simulation.source || ''] || simulation.source || 'нет' }}</span>
+          <span>Действует ещё: {{ simulation.expires_in === null ? 'без срока' : `${simulation.expires_in} дн.` }}</span>
+        </div>
+        <ul class="simulator-reasons">
+          <li v-for="reason in simulation.explanations" :key="reason">{{ reason }}</li>
+        </ul>
+        <p class="form-hint">Состояние объекта не изменено: счётчик ротации и манифест остались прежними.</p>
+      </div>
     </div>
   </section>
 </template>

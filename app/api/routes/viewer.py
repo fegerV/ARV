@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.ar_content import ARContent
 from app.models.ar_view_session import ARViewSession
+from app.models.analytics_event import AnalyticsEvent
 from app.models.company import Company
 from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, ViewerManifestVideo
 from app.services.manifest_cache import get_manifest, set_manifest
@@ -747,29 +748,23 @@ async def _build_manifest(
 
 
 async def _record_view(ar_content: ARContent, request: Request, db: AsyncSession) -> None:
-    """Increment ``views_count`` and persist an ``ARViewSession`` (best-effort)."""
-    import uuid as _uuid
+    """Count a manifest request without inventing a unique visitor.
 
+    Each manifest HTTP call used to create an ``ARViewSession`` with a fresh
+    UUID, so ``unique_sessions`` was simply the number of API calls. Real
+    sessions are created by the mobile client via ``/api/mobile/sessions``;
+    here we only increment the content counter and record a distinct event.
+    """
     try:
         ar_content.views_count = (ar_content.views_count or 0) + 1
-
-        ua_string = request.headers.get("user-agent", "")
-        device_type, browser_name, os_name = _parse_user_agent(ua_string)
-
-        ip_address = request.client.host if request.client else None
-        session = ARViewSession(
+        db.add(AnalyticsEvent(
             ar_content_id=ar_content.id,
             project_id=ar_content.project_id,
             company_id=ar_content.company_id,
-            session_id=str(_uuid.uuid4()),
-            user_agent=ua_string[:500] if ua_string else None,
-            device_type=device_type,
-            browser=browser_name,
-            os=os_name,
-            ip_address=ip_address,
-            video_played=True,
-        )
-        db.add(session)
+            session_id=None,
+            event_type="manifest_request",
+            data={"source": "viewer_manifest"},
+        ))
         await db.commit()
         await db.refresh(ar_content)
         logger.info(
@@ -795,8 +790,6 @@ def _parse_user_agent(ua_string: str) -> tuple[str, str, str]:
         return device_type, browser_name, os_name
 
     ua_lower = ua_string.lower()
-
-    # Device type
     if "android" in ua_lower or "mobile" in ua_lower:
         device_type = "mobile"
     elif "ipad" in ua_lower or "tablet" in ua_lower:
@@ -804,7 +797,6 @@ def _parse_user_agent(ua_string: str) -> tuple[str, str, str]:
     elif "windows" in ua_lower or "macintosh" in ua_lower or "linux" in ua_lower:
         device_type = "desktop"
 
-    # OS
     if "android" in ua_lower:
         os_name = "Android"
     elif "iphone" in ua_lower or "ipad" in ua_lower:
@@ -816,7 +808,6 @@ def _parse_user_agent(ua_string: str) -> tuple[str, str, str]:
     elif "linux" in ua_lower:
         os_name = "Linux"
 
-    # Browser
     if "vertexar" in ua_lower or "arcore" in ua_lower:
         browser_name = "V-Portal App"
     elif "chrome" in ua_lower and "safari" in ua_lower:

@@ -55,6 +55,16 @@ async function removeContent() {
   if (result !== undefined) await router.replace('/content')
 }
 
+async function archiveContent() {
+  if (!content.value || content.value.status === 'archived') return
+  const accepted = await confirm({
+    title: 'Отправить в архив?',
+    message: `«${content.value.order_number}» станет архивным. QR-код и публичная ссылка сохранятся.`,
+    confirmLabel: 'В архив',
+  })
+  if (accepted) await model.actions.setStatus('archived')
+}
+
 async function removeVideo(videoId: number) {
   const video = videos.value.find((item) => item.id === videoId)
   if (!video) return
@@ -105,6 +115,7 @@ async function saveRotation(payload: Record<string, unknown>) {
         :busy="model.busy.value"
         :editable="canManage"
         @regenerate="model.actions.regenerateMedia()"
+        @archive="archiveContent"
         @remove="removeContent"
       />
 
@@ -181,6 +192,7 @@ async function saveRotation(payload: Record<string, unknown>) {
 
       <div v-else class="detail-stack">
         <RotationPanel
+          :content-id="id"
           :rotation="model.rotation.data.value"
           :videos="videos"
           :calendar="model.calendar.data.value"

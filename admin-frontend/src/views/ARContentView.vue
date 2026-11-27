@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useQuery } from '@tanstack/vue-query'
-import { ArrowDown, ArrowUp, Boxes, Eye, Plus, RotateCcw, Search } from '@lucide/vue'
-import { computed, watch } from 'vue'
+import { ArrowDown, ArrowUp, Boxes, Download, Eye, LayoutGrid, List, Plus, QrCode, RotateCcw, Search, Video } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
 
 import PageHeader from '@/components/PageHeader.vue'
 import PageState from '@/components/PageState.vue'
@@ -69,6 +69,22 @@ function sortIcon(key: SortKey) {
   const current = filters.sort || '-created_at'
   return current === `-${key}` ? ArrowDown : current === key ? ArrowUp : null
 }
+
+const viewMode = ref<'table' | 'cards'>(
+  localStorage.getItem('admin-v2-content-view') === 'cards' ? 'cards' : 'table',
+)
+function setViewMode(mode: 'table' | 'cards') {
+  viewMode.value = mode
+  localStorage.setItem('admin-v2-content-view', mode)
+}
+
+function expiry(item: ARContent): string {
+  if (item.subscription_end) return formatDate(item.subscription_end)
+  const created = new Date(item.created_at)
+  if (Number.isNaN(created.getTime())) return '—'
+  created.setFullYear(created.getFullYear() + (item.duration_years || 0))
+  return formatDate(created.toISOString())
+}
 </script>
 
 <template>
@@ -81,8 +97,13 @@ function sortIcon(key: SortKey) {
       <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new"><Plus :size="17" /> Создать материал</RouterLink>
     </PageHeader>
 
+    <div class="view-switch">
+      <button type="button" :class="{ active: viewMode === 'table' }" @click="setViewMode('table')"><List :size="15" /> Таблица</button>
+      <button type="button" :class="{ active: viewMode === 'cards' }" @click="setViewMode('cards')"><LayoutGrid :size="15" /> Карточки</button>
+    </div>
+
     <div class="toolbar">
-      <label class="search-field"><Search :size="18" /><input v-model="filters.search" placeholder="Номер заказа, клиент, телефон или email" /></label>
+      <label class="search-field"><Search :size="18" /><input v-model="filters.search" placeholder="Заказ, клиент, UUID, проект, телефон или email" /></label>
       <select :value="filters.company_id" @change="setFilter('company_id', ($event.target as HTMLSelectElement).value)">
         <option value="">Все компании</option>
         <option v-for="company in companies.data.value?.items" :key="company.id" :value="company.id">{{ company.name }}</option>
@@ -94,9 +115,12 @@ function sortIcon(key: SortKey) {
       <select :value="filters.status" @change="setFilter('status', ($event.target as HTMLSelectElement).value)">
         <option value="">Все статусы</option>
         <option value="ready">Готово</option>
+        <option value="active">Активно</option>
         <option value="pending">Ожидание</option>
         <option value="processing">Обработка</option>
         <option value="failed">Ошибка</option>
+        <option value="low_quality">Низкое качество маркера</option>
+        <option value="archived">Архив</option>
       </select>
     </div>
 
@@ -119,7 +143,7 @@ function sortIcon(key: SortKey) {
         <RouterLink v-if="session.hasPermission('content.manage')" class="button button-primary" to="/content/new">Создать материал</RouterLink>
       </PageState>
       <template v-else-if="content.data.value">
-        <div class="table-wrap">
+        <div v-if="viewMode === 'table'" class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
@@ -129,6 +153,7 @@ function sortIcon(key: SortKey) {
                   </button>
                 </th>
                 <th>Компания</th><th>Клиент</th><th>Статус</th>
+                <th>История</th><th>Видео</th><th>Смена</th><th>Действует до</th>
                 <th>
                   <button type="button" class="sort-button" @click="toggleSort('views')">
                     Просмотры <component :is="sortIcon('views')" v-if="sortIcon('views')" :size="13" />
@@ -164,13 +189,51 @@ function sortIcon(key: SortKey) {
                   </span>
                 </td>
                 <td><StatusBadge :status="item.marker_status === 'low_quality' ? 'low_quality' : item.status" /></td>
+                <td>{{ item.active_video_title || '—' }}</td>
+                <td><span class="inline-count"><Video :size="13" /> {{ item.videos_count ?? 0 }}</span></td>
+                <td>{{ formatDate(item.rotation_next_change) }}</td>
+                <td>{{ expiry(item) }}</td>
                 <td class="numeric">{{ formatNumber(item.views_count) }}</td>
                 <td>{{ formatDate(item.created_at) }}</td>
-                <td><RouterLink class="icon-button" :to="`/content/${item.id}`" aria-label="Открыть"><Eye :size="16" /></RouterLink></td>
+                <td>
+                  <div class="row-actions">
+                    <RouterLink class="icon-button" :to="`/content/${item.id}`" aria-label="Открыть"><Eye :size="16" /></RouterLink>
+                    <a class="icon-button" :href="`/api/ar-content/${item.id}/qr-code.svg`" :aria-label="`QR ${item.order_number}`" download><QrCode :size="16" /></a>
+                    <a v-if="item.qr_code_url" class="icon-button" :href="item.qr_code_url" :aria-label="`PNG ${item.order_number}`" download><Download :size="16" /></a>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
+
+        <div v-else class="content-cards">
+          <article v-for="item in content.data.value.items" :key="item.id" class="content-card">
+            <RouterLink class="content-card-media" :to="`/content/${item.id}`">
+              <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" />
+              <Boxes v-else :size="34" />
+              <span class="content-card-status"><StatusBadge :status="item.marker_status === 'low_quality' ? 'low_quality' : item.status" /></span>
+            </RouterLink>
+            <div class="content-card-body">
+              <div class="content-card-title">
+                <RouterLink :to="`/content/${item.id}`">{{ item.order_number }}</RouterLink>
+                <span>{{ companyName(item.company_id) }} · {{ projects.data.value?.items.find((p) => String(p.id) === String(item.project_id))?.name || `Проект #${item.project_id}` }}</span>
+              </div>
+              <div class="content-card-facts">
+                <span><strong>{{ item.customer_name || 'Клиент не указан' }}</strong></span>
+                <span><Video :size="13" /> {{ item.videos_count ?? 0 }} видео · {{ item.active_video_title || 'активная история не выбрана' }}</span>
+                <span>Смена: {{ formatDate(item.rotation_next_change) }} · до {{ expiry(item) }}</span>
+                <span>{{ formatNumber(item.views_count) }} просмотров</span>
+              </div>
+              <div class="content-card-actions">
+                <RouterLink class="button button-secondary" :to="`/content/${item.id}`"><Eye :size="14" /> Открыть</RouterLink>
+                <a class="button button-secondary" :href="`/api/ar-content/${item.id}/qr-code.svg`" download><QrCode :size="14" /> QR SVG</a>
+                <a v-if="item.qr_code_url" class="button button-ghost" :href="item.qr_code_url" download><Download :size="14" /> PNG</a>
+              </div>
+            </div>
+          </article>
+        </div>
+
         <PaginationBar
           :page="content.data.value.page"
           :total-pages="content.data.value.total_pages"
@@ -181,7 +244,7 @@ function sortIcon(key: SortKey) {
           @page-size="setPageSize"
         />
       </template>
-      <SkeletonTable v-if="content.isLoading.value" :rows="8" :columns="7" />
+      <SkeletonTable v-if="content.isLoading.value" :rows="8" :columns="11" />
     </section>
   </div>
 </template>

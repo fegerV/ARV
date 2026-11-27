@@ -9,12 +9,12 @@ from fastapi.responses import Response
 import shutil
 import os
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete as sa_delete, select, func, update as sa_update, or_
+from sqlalchemy import String, cast, delete as sa_delete, select, func, update as sa_update, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 import structlog
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import time
 
 from app.services.manifest_cache import invalidate_manifest
@@ -27,6 +27,64 @@ from app.models.ar_content import ARContent
 from app.models.project import Project
 from app.models.company import Company
 from app.models.video import Video
+from app.models.video_rotation_schedule import VideoRotationSchedule
+
+
+def _is_expired(content: ARContent) -> bool:
+    """Public endpoints must not serve media for content past its term."""
+    created = content.created_at
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    expiry = created + timedelta(days=(content.duration_years if content.duration_years is not None else 30) * 365)
+    return datetime.now(timezone.utc) > expiry
+
+
+def analyze_marker_image(content: ARContent, photo_path: Path, stored_path: str, photo_url: str) -> dict:
+    """Re-analyse a marker image and apply the real quality status/metadata.
+
+    Replacing a photo must not silently mark a low-quality image as ``ready``:
+    the list filter and the Android recogniser both depend on these fields.
+    """
+    from app.services.marker_service import image_quality_analyzer
+
+    image_quality = image_quality_analyzer.analyze_image_quality(str(photo_path))
+    score = image_quality_analyzer.calculate_quality_score(image_quality)
+    status = image_quality_analyzer.get_marker_status(score)
+    reason = image_quality_analyzer.get_quality_issue_reason(image_quality, score)
+
+    width = height = aspect_ratio = 0
+    try:
+        import cv2
+        img = cv2.imread(str(photo_path))
+        if img is not None:
+            height, width = img.shape[:2]
+            aspect_ratio = round(width / height, 4) if height else 0.0
+    except ImportError:  # pragma: no cover - cv2 is an optional runtime dep
+        pass
+
+    metadata = {
+        "width": width,
+        "height": height,
+        "quality_score": score,
+        "aspect_ratio": aspect_ratio,
+        "format": Path(photo_path).suffix.lower().lstrip("."),
+        "sharpness": round(image_quality.get("sharpness", 0.0), 2),
+        "contrast": round(image_quality.get("contrast", 0.0), 2),
+        "edge_density": round(image_quality.get("edge_density", 0.0), 4),
+        "brightness": round(image_quality.get("brightness", 0.0), 2),
+        "recognition_probability": image_quality.get("recognition_probability"),
+    }
+    if reason:
+        metadata["quality_issue_reason"] = reason
+
+    content.marker_path = stored_path
+    content.marker_url = photo_url
+    content.marker_status = status
+    content.marker_metadata = metadata
+    content.status = "ready"
+    return metadata
 from app.schemas.ar_content import (
     ARContent as ARContentSchema,
     ARContentUpdate,
@@ -233,13 +291,21 @@ async def list_all_ar_content(
         filters.append(
             or_(
                 ARContent.order_number.ilike(term),
+                # unique_id is a native UUID column on PostgreSQL: ILIKE there
+                # raises "operator does not exist: uuid ~~* unknown". Cast to
+                # text so the same search works on SQLite and PostgreSQL.
+                cast(ARContent.unique_id, String).ilike(term),
                 ARContent.customer_name.ilike(term),
                 ARContent.customer_phone.ilike(term),
                 ARContent.customer_email.ilike(term),
+                ARContent.project_id.in_(select(Project.id).where(Project.name.ilike(term))),
             )
         )
     if status:
-        filters.append(ARContent.status == status)
+        if status == "low_quality":
+            filters.append(ARContent.marker_status == "low_quality")
+        else:
+            filters.append(ARContent.status == status)
     if company_id is not None:
         filters.append(ARContent.company_id == company_id)
     if project_id is not None:
@@ -259,8 +325,40 @@ async def list_all_ar_content(
 
     # Get items with pagination. Sorting is whitelisted; unknown keys fall back
     # to newest-first instead of being passed to SQLAlchemy.
+    video_count_sq = (
+        select(func.count(Video.id))
+        .where(Video.ar_content_id == ARContent.id)
+        .scalar_subquery()
+    )
+    active_title_sq = (
+        select(Video.filename)
+        .where(Video.id == ARContent.active_video_id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    subscription_end_sq = (
+        select(Video.subscription_end)
+        .where(Video.id == ARContent.active_video_id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    next_change_sq = (
+        select(func.min(VideoRotationSchedule.next_change_at))
+        .where(
+            VideoRotationSchedule.ar_content_id == ARContent.id,
+            VideoRotationSchedule.is_active.is_(True),
+        )
+        .scalar_subquery()
+    )
+
     order_column = _AR_CONTENT_SORTS.get(sort, ARContent.created_at.desc)
-    stmt = select(ARContent).options(
+    stmt = select(
+        ARContent,
+        video_count_sq.label("videos_count"),
+        active_title_sq.label("active_video_title"),
+        subscription_end_sq.label("subscription_end"),
+        next_change_sq.label("rotation_next_change"),
+    ).options(
         selectinload(ARContent.company),
         selectinload(ARContent.project)
     ).order_by(order_column(), ARContent.id.desc()).offset(skip).limit(page_size)
@@ -269,10 +367,20 @@ async def list_all_ar_content(
     if filters:
         stmt = stmt.where(*filters)
     result = await db.execute(stmt)
-    items = result.scalars().all()
-    
+
+    items = []
+    for row in result.all():
+        payload = ARContentSchema.model_validate(row[0]).model_dump()
+        payload.update({
+            "videos_count": row.videos_count or 0,
+            "active_video_title": row.active_video_title,
+            "subscription_end": row.subscription_end,
+            "rotation_next_change": row.rotation_next_change,
+        })
+        items.append(ARContentSchema.model_validate(payload))
+
     return ARContentList(
-        items=[ARContentSchema.model_validate(item) for item in items],
+        items=items,
         total=total,
         page=page,
         page_size=page_size,
@@ -1342,15 +1450,16 @@ async def update_ar_content_photo(
     except Exception as e:
         logger.error("photo_thumbnail_generation_exception", error=str(e))
 
-    # ARCore: marker = photo image (no .mind generation)
+    # ARCore: marker = photo image (no .mind generation). Re-analyse the new
+    # image so low-quality replacements stay visible in the admin list.
     try:
+        analyze_marker_image(ar_content, photo_path, str(photo_path), photo_url_val)
+    except Exception as e:
+        logger.error("marker_reanalysis_failed", error=str(e))
         ar_content.marker_path = str(photo_path)
         ar_content.marker_url = photo_url_val
-        ar_content.marker_status = "ready"
-        ar_content.marker_metadata = {}
-        ar_content.status = "ready"
-    except Exception as e:
-        logger.error("marker_save_exception", error=str(e))
+        ar_content.marker_status = "low_quality"
+        ar_content.marker_metadata = {"quality_issue_reason": "marker analysis failed"}
 
     await db.commit()
     await invalidate_manifest(getattr(ar_content, "unique_id", None))
@@ -1732,7 +1841,11 @@ async def get_ar_marker(unique_id: str, db: AsyncSession = Depends(get_db)):
         
         if not ar_content:
             raise HTTPException(status_code=404, detail="AR content not found")
-        
+        if ar_content.status not in ("active", "ready"):
+            raise HTTPException(status_code=404, detail="AR content not found")
+        if _is_expired(ar_content):
+            raise HTTPException(status_code=403, detail="AR content subscription has expired")
+
         if not ar_content.marker_url:
             raise HTTPException(status_code=404, detail="AR marker not available")
             
@@ -1759,7 +1872,11 @@ async def get_ar_image(unique_id: str, db: AsyncSession = Depends(get_db)):
         
         if not ar_content:
             raise HTTPException(status_code=404, detail="AR content not found")
-        
+        if ar_content.status not in ("active", "ready"):
+            raise HTTPException(status_code=404, detail="AR content not found")
+        if _is_expired(ar_content):
+            raise HTTPException(status_code=403, detail="AR content subscription has expired")
+
         if not ar_content.photo_url:
             raise HTTPException(status_code=404, detail="AR target image not available")
             
@@ -1794,6 +1911,9 @@ async def get_ar_content_by_unique_id(
 
     if not ar_content:
         raise HTTPException(status_code=404, detail="AR content not found")
+    if not getattr(current_user, 'is_super_admin', False):
+        if ar_content.company_id != getattr(current_user, 'company_id', None):
+            raise HTTPException(status_code=404, detail="AR content not found")
 
     return {
         "id": ar_content.id,

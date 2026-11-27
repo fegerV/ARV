@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -159,7 +160,12 @@ async def test_get_ar_image_redirects_to_photo_url():
     from app.api.routes import ar_content
 
     unique_id = str(uuid4())
-    content = SimpleNamespace(photo_url="https://example.test/photo.jpg")
+    content = SimpleNamespace(
+        photo_url="https://example.test/photo.jpg",
+        status="ready",
+        created_at=datetime.now(timezone.utc),
+        duration_years=30,
+    )
     db = _FakeDb(execute_result=content)
 
     response = await ar_content.get_ar_image(unique_id, db)

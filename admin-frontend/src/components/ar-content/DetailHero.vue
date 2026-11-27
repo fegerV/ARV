@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  ArrowLeft, Boxes, Building2, CalendarDays, Copy, Download, ExternalLink,
+  Archive, ArrowLeft, Boxes, Building2, CalendarDays, Copy, Download, ExternalLink,
   FolderKanban, Pencil, RefreshCw, Trash2,
 } from '@lucide/vue'
 
@@ -16,7 +16,7 @@ const props = defineProps<{
   editable: boolean
 }>()
 
-const emit = defineEmits<{ regenerate: []; remove: [] }>()
+const emit = defineEmits<{ regenerate: []; archive: []; remove: [] }>()
 
 const publicUrl = () => absoluteUrl(props.content.public_url || props.content.unique_link || props.content.public_link)
 </script>
@@ -43,6 +43,13 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
           <RouterLink class="button button-secondary" :to="`/content/${content.id}/edit`"><Pencil :size="16" /> Изменить</RouterLink>
           <button class="button button-secondary" :disabled="busy === 'regenerate-media'" @click="emit('regenerate')">
             <RefreshCw :size="16" :class="{ spin: busy === 'regenerate-media' }" /> Пересоздать медиа
+          </button>
+          <button
+            class="button button-secondary"
+            :disabled="content.status === 'archived' || busy === 'status-archived'"
+            @click="emit('archive')"
+          >
+            <Archive :size="16" /> В архив
           </button>
           <button class="button button-danger" @click="emit('remove')"><Trash2 :size="16" /> Удалить</button>
         </div>

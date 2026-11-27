@@ -78,6 +78,10 @@ export interface ARContent {
   views_count: number
   status: string
   marker_status?: string | null
+  videos_count?: number
+  active_video_title?: string | null
+  subscription_end?: string | null
+  rotation_next_change?: string | null
   marker_url?: string | null
   marker_metadata?: Record<string, unknown> | null
   public_link?: string | null
@@ -91,6 +95,55 @@ export interface ARContent {
   active_video?: EmbeddedVideo | null
   created_at: string
   updated_at: string
+}
+
+export interface PlaybackSimulation {
+  at: string
+  local_date: string
+  timezone: string
+  content_id: number
+  video_id: number | null
+  filename: string | null
+  source: string | null
+  schedule_id: number | null
+  expires_in: number | null
+  explanations: string[]
+  mutated: boolean
+}
+
+export interface CalendarEvent {
+  date: string
+  content_id: number
+  order_number: string
+  project_id: number
+  company_id: number
+  video_id: number | null
+  filename: string | null
+  source: string | null
+  warnings: string[]
+}
+
+export interface VideoLibraryItem {
+  id: number
+  ar_content_id: number
+  order_number: string | null
+  customer_name: string | null
+  company_id: number | null
+  filename: string
+  preview_url: string | null
+  video_url: string | null
+  duration: number | null
+  width: number | null
+  height: number | null
+  size_bytes: number | null
+  mime_type: string | null
+  status: string
+  is_active: boolean
+  rotation_type: string
+  subscription_end: string | null
+  schedules_count: number
+  rotation_count: number
+  in_use: boolean
 }
 
 export interface VideoItem {

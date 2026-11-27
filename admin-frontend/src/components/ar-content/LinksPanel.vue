@@ -22,7 +22,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
       <div class="link-row">
         <span class="link-label"><Link2 :size="15" /> Уникальная ссылка</span>
         <code :title="content.unique_link || ''">{{ content.unique_link || '—' }}</code>
-        <button class="icon-button" :disabled="!content.unique_link" aria-label="Копировать" @click="copyText(content.unique_link, 'Ссылка скопирована')"><Copy :size="15" /></button>
+        <button class="icon-button" :disabled="!content.unique_link" aria-label="Копировать" @click="copyText(absoluteUrl(content.unique_link), 'Ссылка скопирована')"><Copy :size="15" /></button>
       </div>
       <div class="link-row">
         <span class="link-label"><Fingerprint :size="15" /> UUID</span>

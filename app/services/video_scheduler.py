@@ -1,6 +1,9 @@
-from datetime import datetime, date, timezone
-from typing import Optional, Dict, Any
-from sqlalchemy import select, and_
+from datetime import datetime, date, time, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from sqlalchemy import or_, select, and_
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 import random
 import structlog
@@ -24,6 +27,26 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
+
+
+def playback_clock(
+    at: datetime | None = None,
+    timezone_name: str | None = None,
+) -> tuple[datetime, date]:
+    """Return the UTC instant and the local calendar date used for selection.
+
+    The local date drives date rules and cycles, while the UTC instant drives
+    schedule windows and subscription checks. Keeping both in one place is what
+    makes the playback simulator and the real manifest agree.
+    """
+    now = _ensure_utc(at) if at is not None else datetime.now(timezone.utc)
+    tz = timezone.utc
+    if timezone_name:
+        try:
+            tz = ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = timezone.utc
+    return now, now.astimezone(tz).date()
 
 
 def compute_video_status(video: Video, now: datetime = None) -> str:
@@ -71,9 +94,8 @@ def compute_days_remaining(video: Video, now: datetime = None) -> int | None:
 
 async def get_active_video_schedule(video_id: int, db: AsyncSession, now: datetime = None) -> VideoSchedule | None:
     """Get the currently active schedule for a video."""
-    if now is None:
-        now = datetime.now(timezone.utc)
-    
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
     stmt = select(VideoSchedule).where(
         and_(
             VideoSchedule.video_id == video_id,
@@ -86,8 +108,13 @@ async def get_active_video_schedule(video_id: int, db: AsyncSession, now: dateti
     )
     
     result = await db.execute(stmt)
-    schedule = result.scalar_one_or_none()
-    
+    try:
+        schedule = result.scalar_one_or_none()
+    except MultipleResultsFound:
+        # Duplicated/windows overlapping rows must not blow up playback.
+        logger.warning("ambiguous_active_schedule", video_id=video_id)
+        schedule = None
+
     if schedule:
         logger.debug("active_schedule_found", video_id=video_id, schedule_id=schedule.id)
     else:
@@ -98,34 +125,45 @@ async def get_active_video_schedule(video_id: int, db: AsyncSession, now: dateti
 
 async def get_videos_with_active_schedules(ar_content_id: int, db: AsyncSession, now: datetime = None) -> list[Video]:
     """Get all videos for AR content that have active schedules right now."""
-    if now is None:
-        now = datetime.now(timezone.utc)
-    
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
+    # A scheduling window is only playable if the video's subscription is
+    # still valid, and overlapping windows must resolve deterministically
+    # instead of relying on whatever row the database happens to return first.
     stmt = select(Video).distinct().join(VideoSchedule).where(
         and_(
             Video.ar_content_id == ar_content_id,
             Video.is_active.is_(True),
+            or_(Video.subscription_end.is_(None), Video.subscription_end > now),
             VideoSchedule.start_time.isnot(None),
             VideoSchedule.end_time.isnot(None),
             VideoSchedule.start_time <= now,
             VideoSchedule.end_time >= now,
             VideoSchedule.status == "active"
         )
-    )
-    
+    ).order_by(VideoSchedule.start_time.asc(), Video.id.asc())
+
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
 
-async def check_date_rules(rule: VideoRotationSchedule, check_date: date, db: AsyncSession) -> Video | None:
+async def check_date_rules(
+    rule: VideoRotationSchedule,
+    check_date: date,
+    db: AsyncSession,
+    now: datetime | None = None,
+) -> Video | None:
     """Check if there's a video scheduled for a specific date (highest priority).
-    
+
     Supports both specific dates and recurring dates (e.g., every December 31).
+    ``now`` is the instant being evaluated (the simulator may pass a future one).
     """
     if not rule.date_rules:
         logger.debug("no_date_rules", rule_id=rule.id)
         return None
-    
+
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
     for date_rule in rule.date_rules:
         rule_date_str = date_rule.get("date")
         if not rule_date_str:
@@ -148,8 +186,6 @@ async def check_date_rules(rule: VideoRotationSchedule, check_date: date, db: As
                     if video_id:
                         video = await db.get(Video, video_id)
                         if video and video.is_active:
-                            # Check subscription
-                            now = datetime.now(timezone.utc)
                             if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                                 logger.info("recurring_date_rule_matched", rule_id=rule.id, video_id=video_id, date=str(check_date))
                                 return video
@@ -160,7 +196,6 @@ async def check_date_rules(rule: VideoRotationSchedule, check_date: date, db: As
                     if video_id:
                         video = await db.get(Video, video_id)
                         if video and video.is_active:
-                            now = datetime.now(timezone.utc)
                             if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                                 logger.info("date_rule_matched", rule_id=rule.id, video_id=video_id, date=str(check_date))
                                 return video
@@ -172,12 +207,19 @@ async def check_date_rules(rule: VideoRotationSchedule, check_date: date, db: As
     return None
 
 
-async def get_daily_cycle_video(rule: VideoRotationSchedule, check_date: date, db: AsyncSession) -> Video | None:
+async def get_daily_cycle_video(
+    rule: VideoRotationSchedule,
+    check_date: date,
+    db: AsyncSession,
+    now: datetime | None = None,
+) -> Video | None:
     """Get video for daily cycle rotation (rotates every day)."""
     if not rule.video_sequence:
         logger.debug("no_video_sequence", rule_id=rule.id)
         return None
-    
+
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
     # Use day of year to determine index (ensures same video on same day)
     day_of_year = check_date.timetuple().tm_yday
     index = (day_of_year - 1) % len(rule.video_sequence)
@@ -186,7 +228,6 @@ async def get_daily_cycle_video(rule: VideoRotationSchedule, check_date: date, d
     if video_id:
         video = await db.get(Video, video_id)
         if video and video.is_active:
-            now = datetime.now(timezone.utc)
             if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                 logger.info("daily_cycle_video_selected", rule_id=rule.id, video_id=video_id, day_of_year=day_of_year)
                 return video
@@ -201,12 +242,19 @@ async def get_daily_cycle_video(rule: VideoRotationSchedule, check_date: date, d
     return None
 
 
-async def get_weekly_cycle_video(rule: VideoRotationSchedule, check_date: date, db: AsyncSession) -> Video | None:
+async def get_weekly_cycle_video(
+    rule: VideoRotationSchedule,
+    check_date: date,
+    db: AsyncSession,
+    now: datetime | None = None,
+) -> Video | None:
     """Get video for weekly cycle rotation (different video for each day of week)."""
     if not rule.video_sequence:
         logger.debug("no_video_sequence", rule_id=rule.id)
         return None
-    
+
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
     # 0 = Monday, 6 = Sunday
     day_of_week = check_date.weekday()
     index = day_of_week % len(rule.video_sequence)
@@ -215,7 +263,6 @@ async def get_weekly_cycle_video(rule: VideoRotationSchedule, check_date: date, 
     if video_id:
         video = await db.get(Video, video_id)
         if video and video.is_active:
-            now = datetime.now(timezone.utc)
             if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                 logger.info("weekly_cycle_video_selected", rule_id=rule.id, video_id=video_id, day_of_week=day_of_week)
                 return video
@@ -230,18 +277,24 @@ async def get_weekly_cycle_video(rule: VideoRotationSchedule, check_date: date, 
     return None
 
 
-async def get_random_daily_video(rule: VideoRotationSchedule, check_date: date, db: AsyncSession) -> Video | None:
+async def get_random_daily_video(
+    rule: VideoRotationSchedule,
+    check_date: date,
+    db: AsyncSession,
+    now: datetime | None = None,
+) -> Video | None:
     """Get random video for the day (seed-based for reproducibility)."""
     if not rule.video_sequence:
         logger.debug("no_video_sequence", rule_id=rule.id)
         return None
-    
+
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
     # Get all videos in sequence
     videos = []
     for video_id in rule.video_sequence:
         video = await db.get(Video, video_id)
         if video and video.is_active:
-            now = datetime.now(timezone.utc)
             if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                 videos.append(video)
     
@@ -251,11 +304,14 @@ async def get_random_daily_video(rule: VideoRotationSchedule, check_date: date, 
     
     # Use seed for reproducibility (same date = same video)
     seed_str = f"{rule.random_seed or 'default'}_{check_date.isoformat()}"
-    random.seed(seed_str)
-    
-    # Weighted random selection if videos have rotation_weight
-    weights = [getattr(v, 'rotation_weight', 1) for v in videos]
-    selected = random.choices(videos, weights=weights, k=1)[0]
+    # A local RNG keeps concurrent requests and the simulator deterministic;
+    # random.seed() mutates global process state and is not thread-safe.
+    rng = random.Random(seed_str)
+
+    # Weighted random selection if videos have rotation_weight. Nullable
+    # weights are treated as 1 so random.choices cannot raise here.
+    weights = [getattr(v, "rotation_weight", 1) or 1 for v in videos]
+    selected = rng.choices(videos, weights=weights, k=1)[0]
     
     logger.info("random_daily_video_selected", rule_id=rule.id, video_id=selected.id, seed=seed_str)
     return selected
@@ -356,9 +412,18 @@ async def get_next_rotation_video(ar_content: ARContent, db: AsyncSession, now: 
         return active_videos[0]
 
 
-async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: date | None = None) -> dict[str, Any] | None:
-    """Return the currently active video for AR content with metadata.
-    
+async def get_active_video(
+    ar_content_id: int,
+    db: AsyncSession,
+    override_date: date | None = None,
+    at: datetime | None = None,
+    timezone_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Return the video that the server would play at ``at`` with metadata.
+
+    This is the single source of truth for real playback, the playback
+    simulator and the global calendar. It never mutates rotation state.
+
     Priority:
     1) Date-specific rules (holidays, special dates) - highest priority
     2) Video with currently active schedule window
@@ -366,17 +431,16 @@ async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: 
     4) ARContent.active_video_id (if not expired)
     5) Legacy rotation-based selection (old architecture)
     6) Any active video (fallback)
-    
+
     Args:
         ar_content_id: ID of AR content
         db: Database session
-        override_date: Optional date to check (for testing), defaults to today
-    
-    Returns:
-        Dict with video info and selection source, or None if no video available.
+        override_date: Legacy date-only override (kept for existing callers)
+        at: Optional instant to evaluate; defaults to now
+        timezone_name: IANA timezone whose local date drives date rules
     """
-    now = datetime.now(timezone.utc)
-    check_date = override_date or date.today()
+    now, clock_date = playback_clock(at, timezone_name)
+    check_date = override_date or clock_date
 
     # Get AR content
     ar_content = await db.get(ARContent, ar_content_id)
@@ -387,7 +451,7 @@ async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: 
     # 1) Check date-specific rules (highest priority - holidays, special dates)
     rotation_rule = await get_rotation_rule(ar_content_id, db)
     if rotation_rule and rotation_rule.date_rules:
-        date_video = await check_date_rules(rotation_rule, check_date, db)
+        date_video = await check_date_rules(rotation_rule, check_date, db, now)
         if date_video:
             return {
                 "video": date_video,
@@ -405,13 +469,14 @@ async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: 
             "video": video,
             "source": "schedule",
             "schedule_id": schedule.id if schedule else None,
-            "expires_in": None
+            "expires_in": compute_days_remaining(video, now)
         }
 
     # 3) Check VideoRotationSchedule rule (new architecture)
-    if rotation_rule:
+    rule_date = rotation_applies(rotation_rule, check_date, at, timezone_name) if rotation_rule else None
+    if rotation_rule and rule_date is not None:
         video = None
-        
+
         match rotation_rule.rotation_type:
             case "fixed":
                 # Fixed video - use default_video_id
@@ -424,22 +489,26 @@ async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: 
                     video = await db.get(Video, rotation_rule.default_video_id)
             
             case "daily_cycle":
-                video = await get_daily_cycle_video(rotation_rule, check_date, db)
-            
+                video = await get_daily_cycle_video(rotation_rule, rule_date, db, now)
+
             case "weekly_cycle":
-                video = await get_weekly_cycle_video(rotation_rule, check_date, db)
-            
+                video = await get_weekly_cycle_video(rotation_rule, rule_date, db, now)
+
             case "random_daily":
-                video = await get_random_daily_video(rotation_rule, check_date, db)
+                video = await get_random_daily_video(rotation_rule, rule_date, db, now)
             
             case _:
                 # Unknown type, use default
                 if rotation_rule.default_video_id:
                     video = await db.get(Video, rotation_rule.default_video_id)
         
+        # A rule must never reach into another AR object's media.
+        if video and getattr(video, "ar_content_id", ar_content_id) != ar_content_id:
+            logger.warning("rotation_video_cross_content", video_id=video.id, ar_content_id=ar_content_id)
+            video = None
+
         if video and video.is_active:
-            now_check = datetime.now(timezone.utc)
-            if not video.subscription_end or _ensure_utc(video.subscription_end) > now_check:
+            if not video.subscription_end or _ensure_utc(video.subscription_end) > now:
                 expires_in = compute_days_remaining(video, now)
                 return {
                     "video": video,
@@ -494,6 +563,77 @@ async def get_active_video(ar_content_id: int, db: AsyncSession, override_date: 
             }
 
     return None
+
+
+def rotation_applies(
+    rule: VideoRotationSchedule,
+    check_date: date,
+    at: datetime | None,
+    timezone_name: str | None,
+) -> date | None:
+    """Return the cycle date, or ``None`` when a rule is inactive today.
+
+    ``day_of_week`` / ``day_of_month`` limit a rotation to selected days;
+    ``time_of_day`` moves the rotation boundary so a daily cycle changes at,
+    e.g., 09:00 local time instead of midnight.
+    """
+    day_of_week = getattr(rule, "day_of_week", None)
+    if day_of_week is not None and int(day_of_week) != check_date.weekday():
+        return None
+    day_of_month = getattr(rule, "day_of_month", None)
+    if day_of_month is not None and int(day_of_month) != check_date.day:
+        return None
+
+    rule_date = check_date
+    time_of_day = getattr(rule, "time_of_day", None)
+    if time_of_day is not None and at is not None:
+        try:
+            if isinstance(time_of_day, str):
+                hour, minute = (int(part) for part in time_of_day.split(":")[:2])
+            else:
+                hour, minute = time_of_day.hour, time_of_day.minute
+            try:
+                tz = ZoneInfo(timezone_name) if timezone_name else timezone.utc
+            except (ZoneInfoNotFoundError, ValueError):
+                tz = timezone.utc
+            local = at.astimezone(tz)
+            if (local.hour, local.minute) < (hour, minute):
+                rule_date = check_date - timedelta(days=1)
+        except (ValueError, TypeError, AttributeError):
+            pass
+    return rule_date
+
+
+def playback_explanations(result: dict[str, Any] | None, check_date: date) -> list[str]:
+    """Human-readable, stable reason codes for the playback simulator."""
+    if not result:
+        return ["no playable video for this AR object at the requested time"]
+
+    video = result["video"]
+    source = result["source"]
+    reasons = [f"rule source: {source}"]
+    if source == "date_rule":
+        reasons.append(f"date rule matched {check_date.isoformat()}")
+    elif source == "schedule":
+        reasons.append("an active schedule window covers this instant")
+    elif source == "rotation_rule":
+        reasons.append("active rotation rule selected the video")
+    elif source == "active_default":
+        reasons.append("no rule matched; active video used")
+    elif source == "rotation":
+        reasons.append("legacy rotation state used")
+    elif source == "fallback":
+        reasons.append("fallback to first playable video")
+
+    reasons.append("video is active" if getattr(video, "is_active", True) else "video is inactive")
+    end = getattr(video, "subscription_end", None)
+    if end is None:
+        reasons.append("no subscription limit")
+    elif result.get("expires_in") is not None and result["expires_in"] <= 0:
+        reasons.append("subscription expired")
+    else:
+        reasons.append(f"subscription valid ({result.get('expires_in')} days left)")
+    return reasons
 
 
 async def update_rotation_state(ar_content: ARContent, db: AsyncSession) -> None:

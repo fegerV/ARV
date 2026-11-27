@@ -10,6 +10,7 @@ from .storage import StorageConnection
 from .ar_content import ARContent
 from .video_rotation_schedule import VideoRotationSchedule
 from .ar_view_session import ARViewSession
+from .analytics_event import AnalyticsEvent
 from .notification import Notification
 from .settings import SystemSettings
 from .backup import BackupHistory
@@ -27,6 +28,7 @@ __all__ = [
     "ARContent",
     "VideoRotationSchedule",
     "ARViewSession",
+    "AnalyticsEvent",
     "Notification",
     "SystemSettings",
     "BackupHistory",

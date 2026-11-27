@@ -118,3 +118,12 @@
 .calendar-day span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .readonly-fieldset { min-width: 0; margin: 0; border: 0; }
 .readonly-fieldset:disabled { opacity: 0.88; }
+.simulator-panel { border-top: 1px solid var(--border); }
+.simulator-controls { align-items: end; }
+.simulator-controls .form-group { min-width: 190px; }
+.simulator-result { margin-top: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.simulator-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.simulator-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; color: var(--muted); font-size: 11px; }
+.simulator-reasons { margin: 11px 0 0; padding-left: 18px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.simulator-reasons li::first-letter { text-transform: uppercase; }
+.alert-error { padding: 10px 12px; border-left: 3px solid var(--danger); border-radius: 8px; background: color-mix(in srgb, var(--danger) 8%, var(--surface)); color: var(--danger); font-size: 12px; }

@@ -126,10 +126,13 @@ class LocalStorageProvider(StorageProvider):
                    public_url_base=self.public_url_base)
     
     def _get_full_path(self, storage_path: str) -> Path:
-        """Get full file system path for a storage path."""
-        # Ensure storage_path is relative and doesn't escape base directory
-        storage_path = storage_path.lstrip('/')
-        return self.base_path / storage_path
+        """Get a full path, rejecting ``..`` traversal outside the storage root."""
+        storage_path = str(storage_path).lstrip('/\\')
+        base = self.base_path.resolve()
+        candidate = (base / storage_path).resolve()
+        if candidate != base and base not in candidate.parents:
+            raise ValueError("storage path escapes the configured root")
+        return candidate
     
     async def save_file(self, source_path: str, destination_path: str) -> str:
         """Save a file to local storage."""
@@ -141,28 +144,40 @@ class LocalStorageProvider(StorageProvider):
         
         # Create destination directory if needed
         destination.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Copy file using asyncio to avoid blocking the event loop
+
+        # Write to a temporary sibling and rename atomically, so an interrupted
+        # upload can never leave a half-written file at the public path.
+        import os
         import aiofiles
+        temp = destination.with_name(destination.name + ".part")
         try:
-            async with aiofiles.open(source, 'rb') as src, aiofiles.open(destination, 'wb') as dst:
+            written = 0
+            async with aiofiles.open(source, 'rb') as src, aiofiles.open(temp, 'wb') as dst:
                 chunk_size = 1024 * 1024  # 1MB chunks
                 while True:
                     chunk = await src.read(chunk_size)
                     if not chunk:
                         break
                     await dst.write(chunk)
+                    written += len(chunk)
+            if written != source.stat().st_size:
+                raise IOError(f"Incomplete copy: {written} of {source.stat().st_size} bytes")
+            os.replace(temp, destination)
         except Exception as exc:
-            logger.error("file_save_error", 
+            logger.error("file_save_error",
                         source_path=str(source),
                         destination_path=str(destination),
                         error=str(exc))
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
             raise
-        
-        logger.info("file_saved_to_local_storage", 
+
+        logger.info("file_saved_to_local_storage",
                    source_path=str(source),
                    destination_path=str(destination))
-        
+
         return self.get_public_url(destination_path)
     
     async def get_file(self, storage_path: str, local_path: str) -> bool:

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 import httpx
 import smtplib
 import structlog
@@ -196,7 +196,13 @@ async def mark_notifications_read(
         _company_id = getattr(current_user, 'company_id', None)
         if _company_id is None:
             raise HTTPException(status_code=403, detail="Access denied: user has no company assignment")
-        stmt = stmt.where(Notification.company_id == _company_id)
+        stmt = stmt.where(
+            Notification.company_id == _company_id,
+            or_(
+                Notification.user_id == current_user.id,
+                Notification.user_id.is_(None),  # company-wide notices
+            ),
+        )
     res = await db.execute(stmt)
     items = res.scalars().all()
 

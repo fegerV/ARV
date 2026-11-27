@@ -50,7 +50,7 @@
   .pagination-bar { align-items: stretch; flex-direction: column; }
   .pagination-controls { justify-content: space-between; }
   .detail-grid { grid-template-columns: 1fr; }
-  .attention-grid,.storage-grid,.top-content-grid,.upload-grid,.settings-fields { grid-template-columns: 1fr; }
+  .attention-grid,.storage-grid,.top-content-grid,.upload-grid,.settings-fields,.content-cards,.video-library,.creation-success-body { grid-template-columns: 1fr; }
   .detail-titlebar { align-items: flex-start; flex-wrap: wrap; }.detail-titlebar .page-actions { width: 100%; margin-left: 53px; }
   .hero-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .hero-links .button { flex: 1 1 45%; }

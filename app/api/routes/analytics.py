@@ -13,6 +13,7 @@ from sqlalchemy import select, func, distinct, text
 from app.core.config import settings
 from app.core.database import get_db
 from app.models.ar_view_session import ARViewSession
+from app.models.analytics_event import AnalyticsEvent
 from app.models.ar_content import ARContent
 from app.models.project import Project
 from app.models.company import Company
@@ -195,7 +196,13 @@ async def analytics_company_alias(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
-    return await analytics_company(company_id, db)
+    return await analytics_company(
+        company_id=company_id,
+        request=request,
+        company=company,
+        db=db,
+        current_user=current_user,
+    )
 
 
 @router.get("/projects/{project_id}")
@@ -406,3 +413,75 @@ async def mobile_analytics_update(payload: dict, request: Request, db: AsyncSess
 
     await db.commit()
     return {"status": "updated", "session_id": str(session_uuid)}
+
+
+# Stages that the current and future V-Portal can report. They are deliberately
+# distinct: a manifest request is not a marker recognition, and neither is a
+# video playback.
+_ALLOWED_EVENT_TYPES = frozenset({
+    "qr_open", "manifest_request", "marker_detected", "video_played", "view_end",
+})
+
+
+@router.post("/mobile/events")
+@rate_limit("240/minute")
+async def mobile_analytics_event(payload: dict, request: Request, db: AsyncSession = Depends(get_db)):
+    """Record one discrete AR analytics event for a session.
+
+    Public endpoint (the AR viewer is unauthenticated), rate limited and strictly
+    validated. Events never create view sessions, so API calls cannot inflate
+    the unique-visitor count.
+    """
+    event_type = _clean_str(payload.get("event_type"), 40)
+    if event_type not in _ALLOWED_EVENT_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported event_type")
+
+    session_uuid = None
+    raw_session = _clean_str(payload.get("session_id"), 36)
+    if raw_session:
+        try:
+            session_uuid = str(uuid.UUID(raw_session))
+        except (ValueError, AttributeError, TypeError):
+            raise HTTPException(status_code=400, detail="session_id must be UUID")
+
+    unique_id = _clean_str(payload.get("ar_content_unique_id"), 128)
+    ar_content = None
+    if unique_id:
+        res = await db.execute(select(ARContent).where(ARContent.unique_id == unique_id))
+        ar_content = res.scalar_one_or_none()
+    if ar_content is None and session_uuid:
+        res = await db.execute(select(ARViewSession).where(ARViewSession.session_id == session_uuid))
+        session = res.scalar_one_or_none()
+        if session:
+            res = await db.execute(select(ARContent).where(ARContent.id == session.ar_content_id))
+            ar_content = res.scalar_one_or_none()
+    if ar_content is None:
+        raise HTTPException(status_code=404, detail="AR content not found")
+
+    data = {
+        key: value
+        for key, value in payload.items()
+        if key in {"source", "recognition_confidence", "duration_ms", "tracking_quality"}
+        and isinstance(value, (str, int, float))
+    }
+    for key, value in list(data.items()):
+        if isinstance(value, str):
+            data[key] = value[:64]
+        else:
+            data[key] = float(value) if -1e9 <= value <= 1e9 else None
+
+    db.add(AnalyticsEvent(
+        ar_content_id=ar_content.id,
+        project_id=ar_content.project_id,
+        company_id=ar_content.company_id,
+        session_id=session_uuid,
+        event_type=event_type,
+        data=data,
+    ))
+    if session_uuid and event_type == "video_played":
+        res = await db.execute(select(ARViewSession).where(ARViewSession.session_id == session_uuid))
+        session = res.scalar_one_or_none()
+        if session:
+            session.video_played = True
+    await db.commit()
+    return {"status": "recorded", "event_type": event_type, "session_id": session_uuid}

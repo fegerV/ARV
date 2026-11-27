@@ -1,7 +1,7 @@
 .app-shell { min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 40; display: flex; width: 264px; flex-direction: column; background: var(--sidebar); color: #f8fafc; }
 .brand { display: flex; height: 76px; align-items: center; gap: 12px; padding: 0 20px; border-bottom: 1px solid rgba(255,255,255,.08); }
-.brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: linear-gradient(135deg, #6d5dfc, #4f46e5); box-shadow: 0 8px 24px rgba(79,70,229,.35); font-size: 20px; font-weight: 800; }
+.brand-mark { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: linear-gradient(135deg, #22c55e, var(--brand)); box-shadow: 0 8px 24px color-mix(in srgb, var(--brand) 35%, transparent); font-size: 20px; font-weight: 800; }
 .brand > div:nth-child(2) { display: flex; min-width: 0; flex: 1; flex-direction: column; }
 .brand strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
 .brand span:not(.brand-mark span) { color: var(--sidebar-muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
@@ -33,7 +33,7 @@
 .icon-button:disabled { cursor: not-allowed; opacity: .4; }
 .user-menu-wrap { position: relative; margin-left: 4px; }
 .user-button { display: flex; cursor: pointer; align-items: center; gap: 10px; border: 0; background: transparent; }
-.avatar { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; background: linear-gradient(135deg,#ddd6fe,#c7d2fe); color: #4338ca; font-size: 12px; font-weight: 800; }
+.avatar { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 11px; background: var(--brand-soft); color: var(--primary); font-size: 12px; font-weight: 800; }
 .user-copy { display: flex; max-width: 170px; flex-direction: column; text-align: left; }
 .user-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .user-copy small { color: var(--muted); font-size: 10px; text-transform: capitalize; }
