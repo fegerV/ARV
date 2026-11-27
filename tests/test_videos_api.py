@@ -1,3 +1,4 @@
+import io
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -23,6 +24,64 @@ def test_video_helper_functions_handle_yadisk_and_subscription_presets():
 
     with pytest.raises(ValueError):
         videos.parse_subscription_preset("not-a-date")
+
+
+class _AsyncUpload:
+    def __init__(self, data: bytes = b"video", name: str = "clip.mp4", content_type: str = "video/mp4"):
+        self.filename = name
+        self.content_type = content_type
+        self.size = len(data)
+        self._buffer = io.BytesIO(data)
+
+    async def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
+
+
+@pytest.mark.asyncio
+async def test_validate_video_reports_metadata_and_quality_warnings(monkeypatch):
+    from app.api.routes import videos
+
+    async def fake_metadata(_path: str):
+        return {
+            "duration": 12.0,
+            "width": 320,
+            "height": 240,
+            "size_bytes": 5,
+            "mime_type": "mov,mp4",
+            "codec": "h264",
+            "fps": 10.0,
+            "bit_rate": 1000,
+        }
+
+    monkeypatch.setattr(videos, "get_video_metadata", fake_metadata)
+
+    result = await videos.validate_video(
+        video_file=_AsyncUpload(),
+        current_user=SimpleNamespace(id=1, role="admin"),
+    )
+
+    assert result["valid"] is True
+    assert result["metadata"]["codec"] == "h264"
+    assert any("Низкое разрешение" in warning for warning in result["warnings"])
+    assert any("Низкая частота" in warning for warning in result["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_validate_video_rejects_undecodable_file(monkeypatch):
+    from app.api.routes import videos
+
+    async def broken_metadata(_path: str):
+        raise RuntimeError("No video stream found in file")
+
+    monkeypatch.setattr(videos, "get_video_metadata", broken_metadata)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await videos.validate_video(
+            video_file=_AsyncUpload(),
+            current_user=SimpleNamespace(id=1, role="admin"),
+        )
+
+    assert exc_info.value.status_code == 422
 
 
 @pytest.mark.asyncio

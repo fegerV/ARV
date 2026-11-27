@@ -4,6 +4,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFi
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, or_
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from app.core.database import get_db, AsyncSessionLocal
 from app.models.video import Video
@@ -183,6 +184,60 @@ async def _generate_video_thumbnail_task(video_id: int, video_path: str) -> None
     )
 
 router = APIRouter()
+
+
+@router.post("/validate")
+async def validate_video(
+    video_file: UploadFile = File(...),
+    current_user: User = Depends(require_permission("video.manage")),
+) -> dict:
+    """Inspect a video before upload without persisting anything.
+
+    The creation form uses this to surface codec/resolution/duration problems
+    while the administrator is still choosing files, rather than after the AR
+    object has already been written.
+    """
+    validate_video_file(video_file)
+    suffix = Path(video_file.filename or "").suffix.lower() or ".mp4"
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp_path = tmp.name
+            while chunk := await video_file.read(1024 * 1024):
+                tmp.write(chunk)
+        metadata = await get_video_metadata(tmp_path)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _log.warning("video_preupload_validation_failed", error=str(exc))
+        raise HTTPException(status_code=422, detail=f"Invalid video file: {exc}") from exc
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    warnings: list[str] = []
+    if not metadata.get("duration"):
+        warnings.append("Не удалось определить длительность видео")
+    width = metadata.get("width") or 0
+    height = metadata.get("height") or 0
+    if width and height and (width < 640 or height < 360):
+        warnings.append(f"Низкое разрешение {width}×{height}; рекомендуется не ниже 640×360")
+    fps = metadata.get("fps") or 0
+    if 0 < fps < 15:
+        warnings.append(f"Низкая частота кадров: {fps:.1f} fps")
+    if metadata.get("codec") in (None, "", "unknown"):
+        warnings.append("Не удалось определить кодек; проверьте файл перед публикацией")
+
+    return {
+        "valid": True,
+        "filename": video_file.filename,
+        "size_bytes": metadata.get("size_bytes"),
+        "metadata": metadata,
+        "warnings": warnings,
+    }
 
 
 @router.post("/{video_id}/regenerate-thumbnail")

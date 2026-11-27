@@ -56,6 +56,7 @@
 .qr-block { display: flex; align-items: center; flex-direction: column; gap: 9px; padding-top: 12px; border-top: 1px dashed var(--border); color: var(--muted); font-size: 11px; }
 .qr-block img { width: 140px; border-radius: 8px; background: white; }
 .qr-block .media-empty { width: 140px; min-height: 100px; }
+.qr-downloads { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .info-grid { gap: 14px 18px; }
 .info-grid .detail-item > span { display: inline-flex; align-items: center; gap: 4px; }
 .inline-copy { cursor: pointer; border: 0; background: transparent; color: var(--primary); font-size: 13px; font-weight: 700; text-align: left; }

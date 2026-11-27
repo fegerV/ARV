@@ -70,7 +70,8 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
       <div class="hero-links">
         <a v-if="publicUrl()" class="button button-primary" :href="publicUrl()" target="_blank"><ExternalLink :size="16" /> Открыть AR-сценарий</a>
         <button class="button button-secondary" :disabled="!publicUrl()" @click="copyText(publicUrl(), 'Публичная ссылка скопирована')"><Copy :size="16" /> Копировать ссылку</button>
-        <a v-if="content.qr_code_url" class="button button-secondary" :href="content.qr_code_url" download><Download :size="16" /> QR-код</a>
+        <a v-if="content.qr_code_url" class="button button-secondary" :href="content.qr_code_url" download><Download :size="16" /> QR PNG</a>
+        <a class="button button-secondary" :href="`/api/ar-content/${content.id}/qr-code.svg`" download><Download :size="16" /> QR SVG</a>
         <a class="button button-ghost" :href="`/ar-content/${content.id}`" target="_blank">Старая карточка <ExternalLink :size="14" /></a>
       </div>
     </div>

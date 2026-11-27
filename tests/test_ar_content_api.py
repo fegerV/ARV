@@ -269,6 +269,27 @@ class _FakeScalarResult:
         return self._value
 
 
+@pytest.mark.asyncio
+async def test_qr_code_svg_returns_vector_and_checks_tenant_scope():
+    from app.api.routes import ar_content
+
+    content = SimpleNamespace(id=7, company_id=1, unique_id="qr-test-uid", order_number="ORD-7")
+    db = _FakeDb(get_map={(ar_content.ARContent, 7): content})
+    super_admin = SimpleNamespace(id=1, is_super_admin=True, company_id=None, role="admin")
+
+    response = await ar_content.get_qr_code_svg(content_id=7, db=db, current_user=super_admin)
+
+    assert response.status_code == 200
+    assert response.media_type == "image/svg+xml"
+    assert "<svg" in response.body.decode("utf-8")
+    assert "qr-ORD-7.svg" in response.headers["content-disposition"]
+
+    other_tenant = SimpleNamespace(id=2, is_super_admin=False, company_id=2, role="user")
+    with pytest.raises(HTTPException) as exc_info:
+        await ar_content.get_qr_code_svg(content_id=7, db=db, current_user=other_tenant)
+    assert exc_info.value.status_code == 403
+
+
 class _FakeDb:
     def __init__(self, get_map=None, execute_result=None):
         self.get_map = get_map or {}

@@ -5,6 +5,7 @@ from uuid import uuid4, UUID
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, BackgroundTasks, Request
+from fastapi.responses import Response
 import shutil
 import os
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,7 +43,12 @@ from app.utils.ar_content import (
     validate_photo_file,
 )
 from app.core.storage_providers import get_provider_for_company
-from app.api.deps_authz import require_company_access, ensure_authenticated_user, require_permission
+from app.api.deps_authz import (
+    require_company_access,
+    ensure_authenticated_user,
+    require_permission,
+    user_can_access_company,
+)
 from app.api.routes.auth import get_current_active_user
 from app.models.user import User
 
@@ -1671,6 +1677,44 @@ async def validate_marker(
     except Exception as e:
         logger.error("marker_validation_error", error=str(e), ar_content_id=ar_content_id, exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to validate marker: {str(e)}")
+
+
+@router.get("/ar-content/{content_id}/qr-code.svg", tags=["AR Content"])
+async def get_qr_code_svg(
+    content_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Return a true vector QR for printing, pointing at the same public URL.
+
+    The stored PNG keeps the branded layout used by existing QR codes; this
+    endpoint only adds a scalable export and never mutates the object.
+    """
+    ar_content = await db.get(ARContent, content_id)
+    if not ar_content:
+        raise HTTPException(status_code=404, detail="AR content not found")
+    if not user_can_access_company(current_user, ar_content.company_id):
+        raise HTTPException(status_code=403, detail="Access denied to this AR content")
+
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+
+    unique_url = f"{settings.PUBLIC_URL.rstrip('/')}{build_unique_link(ar_content.unique_id)}"
+    qr = qrcode.QRCode(
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=10,
+        border=4,
+    )
+    qr.add_data(unique_url)
+    qr.make(fit=True)
+    svg = qr.make_image(image_factory=SvgPathImage).to_string(encoding="unicode")
+
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", ar_content.order_number or str(content_id))
+    return Response(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Content-Disposition": f'attachment; filename="qr-{safe_name}.svg"'},
+    )
 
 
 # Endpoint to get marker file by unique_id

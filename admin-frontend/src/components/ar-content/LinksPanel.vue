@@ -34,7 +34,10 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
         <img v-if="content.qr_code_url" :src="content.qr_code_url" alt="QR-код публичного сценария" />
         <div v-else class="media-empty"><QrCode :size="30" /></div>
         <span>QR-код ведёт на публичный AR-сценарий</span>
-        <a v-if="content.qr_code_url" class="button button-secondary" :href="content.qr_code_url" download><Download :size="15" /> Скачать PNG</a>
+        <div class="qr-downloads">
+          <a v-if="content.qr_code_url" class="button button-secondary" :href="content.qr_code_url" download><Download :size="15" /> PNG</a>
+          <a class="button button-secondary" :href="`/api/ar-content/${content.id}/qr-code.svg`" download><Download :size="15" /> SVG</a>
+        </div>
       </div>
     </div>
   </section>
