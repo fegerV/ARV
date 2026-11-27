@@ -68,6 +68,47 @@ jobs:
       - name: Run tests
         run: bash scripts/run_tests.sh -q --tb=short
 
+  postgres-migrations:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vertex_ar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vertex_ar"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # SQLite is lax about tz-aware values in TIMESTAMP WITHOUT TIME ZONE and
+      # accepts CHECK subqueries that PostgreSQL rejects. Exercise the exact
+      # production dialect on an empty database on every migration change.
+      - name: Apply, downgrade and reapply migrations on PostgreSQL
+        run: |
+          set -a
+          . ./.env.test
+          set +a
+          export DATABASE_URL="postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/vertex_ar"
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:

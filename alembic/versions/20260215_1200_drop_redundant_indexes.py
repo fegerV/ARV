@@ -40,15 +40,44 @@ _REDUNDANT = [
 ]
 
 
+def _constraint_backed_indexes(connection) -> set[str]:
+    """Names of PostgreSQL indexes owned by a UNIQUE/PRIMARY KEY constraint."""
+    if connection.dialect.name != "postgresql":
+        return set()
+    rows = connection.execute(sa.text(
+        "SELECT conname FROM pg_constraint "
+        "WHERE connamespace = 'public'::regnamespace AND contype IN ('u', 'p')"
+    )).scalars()
+    return set(rows)
+
+
+def _create_index(name: str, ddl: str) -> None:
+    # A UNIQUE constraint already owns this index on PostgreSQL; recreating it
+    # as a plain index would collide with the constraint name.
+    if name in _constraint_backed_indexes(op.get_bind()):
+        return
+    op.execute(sa.text(ddl))
+
+
 def upgrade() -> None:
+    constraint_names = _constraint_backed_indexes(op.get_bind())
     for idx_name, _table in _REDUNDANT:
+        # On PostgreSQL the original UNIQUE constraint is named
+        # uq_ar_content_unique_id by the project naming convention. Dropping
+        # its backing index would remove uniqueness and raise
+        # DependentObjectsStillExistError; SQLite stores it as a plain index.
+        if idx_name in constraint_names:
+            continue
         op.execute(sa.text(f"DROP INDEX IF EXISTS {idx_name}"))
 
 
 def downgrade() -> None:
     # Re-create the redundant indexes (they are harmless, just wasteful)
-    op.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_ar_content_id ON ar_content (id)"))
-    op.execute(sa.text("CREATE UNIQUE INDEX IF NOT EXISTS uq_ar_content_unique_id ON ar_content (unique_id)"))
+    _create_index("ix_ar_content_id", "CREATE INDEX IF NOT EXISTS ix_ar_content_id ON ar_content (id)")
+    _create_index(
+        "uq_ar_content_unique_id",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_ar_content_unique_id ON ar_content (unique_id)",
+    )
     op.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_ar_content_company_id ON ar_content (company_id)"))
     op.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_ar_content_project_id ON ar_content (project_id)"))
     op.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_users_id ON users (id)"))

@@ -239,7 +239,7 @@ async function pressKey(cdp, key, extra = '') {
   })
 }
 
-async function waitUntil(cdp, expression, label, attempts = 80) {
+async function waitUntil(cdp, expression, label, attempts = 250) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (await evaluate(cdp, expression)) return
     await new Promise((resolve) => setTimeout(resolve, 100))

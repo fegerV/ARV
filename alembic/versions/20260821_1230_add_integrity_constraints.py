@@ -25,17 +25,23 @@ def upgrade() -> None:
     if _is_sqlite():
         return
 
-    op.execute(
-        sa.text(
-            "ALTER TABLE ar_content "
-            "ADD CONSTRAINT ck_ar_content_active_video_belongs_to_content "
-            "CHECK (active_video_id IS NULL OR EXISTS ("
-            "  SELECT 1 FROM videos "
-            "  WHERE videos.id = ar_content.active_video_id "
-            "    AND videos.ar_content_id = ar_content.id"
-            "))"
-        )
-    )
+    # PostgreSQL forbids subqueries in CHECK constraints ("cannot use subquery
+    # in check constraint"). A composite foreign key expresses the same rule:
+    # the selected video must belong to this AR object; a NULL active_video_id
+    # bypasses the MATCH SIMPLE constraint.
+    op.execute(sa.text(
+        "ALTER TABLE ar_content DROP CONSTRAINT IF EXISTS "
+        "ck_ar_content_active_video_belongs_to_content"
+    ))
+    op.execute(sa.text(
+        "ALTER TABLE videos ADD CONSTRAINT uq_videos_id_ar_content "
+        "UNIQUE (id, ar_content_id)"
+    ))
+    op.execute(sa.text(
+        "ALTER TABLE ar_content ADD CONSTRAINT "
+        "fk_ar_content_active_video_belongs_to_content "
+        "FOREIGN KEY (active_video_id, id) REFERENCES videos (id, ar_content_id)"
+    ))
 
     op.execute(
         sa.text(
@@ -50,5 +56,6 @@ def downgrade() -> None:
     if _is_sqlite():
         return
 
-    op.execute(sa.text("ALTER TABLE ar_content DROP CONSTRAINT ck_ar_content_active_video_belongs_to_content"))
-    op.execute(sa.text("ALTER TABLE users DROP CONSTRAINT ck_user_role_valid"))
+    op.execute(sa.text("ALTER TABLE ar_content DROP CONSTRAINT IF EXISTS fk_ar_content_active_video_belongs_to_content"))
+    op.execute(sa.text("ALTER TABLE videos DROP CONSTRAINT IF EXISTS uq_videos_id_ar_content"))
+    op.execute(sa.text("ALTER TABLE users DROP CONSTRAINT IF EXISTS ck_user_role_valid"))

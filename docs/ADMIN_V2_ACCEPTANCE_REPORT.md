@@ -12,8 +12,12 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
 - Confirmed `.gitignore` no longer excludes `admin-frontend/src/lib/`; all four
   lib sources are tracked and every frontend import resolves.
 - Vue CI workflow aligned to Node 24 (matching the container and `engines`).
-- Verified the full Alembic chain applies to an empty database; added and
-  verified a new head revision for analytics events.
+- Verified the full Alembic chain applies to an empty database on both SQLite
+  and PostgreSQL 15; added and verified a new head revision for analytics
+  events. Fixed three fresh-PostgreSQL defects found by that check: timezone-
+  aware seed timestamps, dropping a constraint-owned index as a plain index,
+  and a CHECK constraint containing a subquery (replaced by a composite FK).
+  CI now runs `upgrade head → downgrade -1 → upgrade head` on PostgreSQL.
 - `npm run check`, `npm test` (5/5) and `npm run build` are clean; production
   bundle stays well inside the documented budget (~13.3 kB gzip entry chunk).
 - Backend targeted suite (playback, scheduler, videos, AR content, admin-v2,
@@ -76,29 +80,42 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
 
 ## Remaining issues (not addressed in this pass)
 
-1. **Resumable/chunked uploads and a durable media-processing queue** are not
+1. **Docker image build** is blocked locally by the workstation's Docker 18.09
+   daemon: `apt-get update` fails in `python:3.11-slim` on its `Post-Invoke`
+   hook, and disabling that hook exposes an `lzma: Cannot allocate memory`
+   error from the old seccomp profile. The Node 24 frontend stage builds
+   successfully inside Docker (`npm ci` + `npm run build`); the Python stage
+   failed before any application code was copied. Re-run `docker build` on a
+   current daemon. PostgreSQL 15 schema creation was verified separately with
+   the repository's Alembic chain.
+2. **Resumable/chunked uploads and a durable media-processing queue** are not
    implemented. The existing 100 MB limit, partial-file cleanup, retries and
    restic backups remain. Deferred deliberately for a single-admin workflow.
-2. **Manifest cache freshness**: 30 s Redis TTL plus the Android 1-day disk
+3. **Manifest cache freshness**: 30 s Redis TTL plus the Android 1-day disk
    cache means an already-opened app can still show the previous video. No
    ETag/version handshake exists yet; old apps must remain compatible.
-3. `cron_expression` is stored and editable but deliberately inert; the UI
+4. `cron_expression` is stored and editable but deliberately inert; the UI
    labels it as reserved. Daily/weekly rotation, time-of-day boundaries and
    day filters are executed.
-4. Yandex Disk uploads are retried (2 attempts with backoff) and both upload
+5. Yandex Disk uploads are retried (2 attempts with backoff) and both upload
    and download now stream in 1 MB chunks with atomic rename and a
    Content-Length check. A content hash/Etag comparison is still not stored.
-5. Only the first selected video gets a local preview in the creation form;
+6. Only the first selected video gets a local preview in the creation form;
    upload progress measures bytes, not server-side transcoding.
-6. Public analytics ingest is rate-limited but unsigned; mobile telemetry can
+7. Public analytics ingest is rate-limited but unsigned; mobile telemetry can
    still be spoofed until the V-Portal update signs events.
-7. Playwright (as a separate release gate) has not been executed. The CDP smoke
+8. Playwright (as a separate release gate) has not been executed. The CDP smoke
    passes end-to-end against a disposable SQLite database: 12 page snapshots,
    palette/modal interactions, analytics checks, the full AR-detail journey
    (including the playback simulator), offline/startup/401/403/422 paths and
    mobile-overflow assertions. Screenshots are written to
    `artifacts/admin-v2-qa/`. The smoke needs a free CDP port; set
-   `ARV_QA_DEBUG_PORT` if another Chrome instance already owns `9333`.
+   `ARV_QA_DEBUG_PORT` if another Chrome instance already owns `9333`. Three
+   harness assumptions were corrected: manual is the initial playback state,
+   403/422 checks use distinct query keys, and app/failure waits were lengthened
+   for the slow local bootstrap and vue-query retries. ffmpeg and Redis are
+   absent locally, so video thumbnails and manifest invalidation only log
+   warnings; they do not break the workflow.
 
 ## Readiness
 

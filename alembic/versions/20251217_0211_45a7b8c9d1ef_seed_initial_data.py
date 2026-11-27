@@ -12,6 +12,17 @@ from sqlalchemy.sql import func
 import os
 from datetime import datetime, timezone
 
+
+def _naive_utc() -> datetime:
+    """The seeded columns are TIMESTAMP WITHOUT TIME ZONE on PostgreSQL.
+
+    asyncpg rejects timezone-aware values for those columns, so store the same
+    UTC instant with the tzinfo removed instead of relying on SQLite's lax
+    coercion.
+    """
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 from app.core.security import get_password_hash
 
 
@@ -53,8 +64,8 @@ def upgrade() -> None:
                 "full_name": "Admin User",
                 "role": "admin",
                 "is_active": True,
-                "created_at": datetime.now(timezone.utc),
-                "updated_at": datetime.now(timezone.utc),
+                "created_at": _naive_utc(),
+                "updated_at": _naive_utc(),
                 "login_attempts": 0
             }
         )
@@ -78,8 +89,8 @@ def upgrade() -> None:
                 "slug": "vertex-ar",
                 "contact_email": "admin@vertex.local",
                 "status": "active",
-                    "created_at": datetime.now(timezone.utc),
-                    "updated_at": datetime.now(timezone.utc)
+                    "created_at": _naive_utc(),
+                    "updated_at": _naive_utc()
             }
         )
 
