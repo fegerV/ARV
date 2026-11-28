@@ -17,10 +17,10 @@ and plays the story with sound. No network request is required for playback.
 | 1 | Safe typed error messages, no URLs/IPs/codes in UI, log redaction | Done (commit `a5981e6`) |
 | 2 | Unified offline repository + full file downloads | Done: `DownloadState`, `OfflineFileStore`, `FullFileDownloader`, `SavedCodeStore`, `OfflineContentRepository` + Hilt + JVM tests |
 | 3 | Offline playback from local files | Done: Activity uses a verified local file for video, ViewModel uses a local marker |
-| 4 | Real download progress UI (StateFlow) | Pending: repository exposes StateFlow, UI not wired |
-| 5 | "My Codes" screen | Pending: codes are saved automatically, UI pending |
+| 4 | Real download progress UI (StateFlow) | Done: horizontal bar, percent/MB, indeterminate fallback; no fake timer |
+| 5 | "My Codes" screen | Done in code: list, filters, search, open/download/update/rename/share/favorite/delete; physical test pending |
 | 6 | Floating mode + audio button | Done in code (single-audio-state, debounce, audio button, adaptive bar); physical-device test pending |
-| 7 | ARCore compatibility analytics | Pending |
+| 7 | ARCore compatibility analytics | Done in code: non-intrusive check, local event queue, WorkManager upload; client-device test pending |
 | 8 | Backend device-diagnostics endpoint + Admin v2 section | Backend done: `POST /api/analytics/mobile/device-diagnostics`, dedupe by event_id, bounded Pydantic payload, rate limit, Admin v2 "Совместимость устройств" subsection. Android client sender/WorkManager queue pending |
 | 9 | Regression + physical-device tests | Pending (emulator is not proof of AR tracking) |
 | 10 | Signed AAB for RuStore | Pending: same signing key, no data loss from 1.0.6 |
