@@ -14,5 +14,10 @@ data class ViewerManifest(
     @SerializedName("photo_url") val photoUrl: String,
     @SerializedName("video") val video: ViewerManifestVideo,
     @SerializedName("expires_at") val expiresAt: String,
-    @SerializedName("status") val status: String
+    @SerializedName("status") val status: String,
+    @SerializedName("marker_revision") val markerRevision: String? = null,
+    @SerializedName("marker_size_bytes") val markerSizeBytes: Long? = null,
+    @SerializedName("marker_checksum") val markerChecksum: String? = null,
+    @SerializedName("next_change_at") val nextChangeAt: String? = null,
+    @SerializedName("offline_valid_until") val offlineValidUntil: String? = null
 )

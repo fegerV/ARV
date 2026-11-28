@@ -1,0 +1,85 @@
+package ru.neuroimagen.arviewer.data.offline
+
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * App-specific persistent layout for offline AR packages.
+ *
+ * `filesDir` is used (never `cacheDir` as the only location). Physical media is
+ * kept on disk, metadata in a small JSON index managed by [SavedCodeStore].
+ */
+class OfflineFileStore(private val root: File) {
+
+    init {
+        root.mkdirs()
+    }
+
+    fun packageDir(uniqueId: String): File = File(root, keyFor(uniqueId)).apply { mkdirs() }
+
+    fun markerFile(uniqueId: String, revision: String?): File =
+        File(packageDir(uniqueId), "marker_${safeRevision(revision)}.bin")
+
+    fun previewFile(uniqueId: String, revision: String?): File =
+        File(packageDir(uniqueId), "preview_${safeRevision(revision)}.webp")
+
+    fun videoFile(uniqueId: String, revision: String?): File =
+        File(packageDir(uniqueId), "video_${safeRevision(revision)}.mp4")
+
+    fun partFile(target: File): File = File(target.parentFile, "${target.name}.part")
+
+    fun manifestFile(uniqueId: String): File = File(packageDir(uniqueId), "manifest.json")
+
+    fun indexFile(): File = File(root, "saved_codes.json")
+
+    /** Completes a download atomically: rename only after full verification. */
+    fun commit(part: File, target: File): Boolean {
+        if (!part.exists()) return false
+        if (target.exists() && !target.delete()) return false
+        return part.renameTo(target)
+    }
+
+    fun discard(target: File) {
+        partFile(target).delete()
+    }
+
+    fun deletePackage(uniqueId: String) {
+        packageDir(uniqueId).deleteRecursively()
+    }
+
+    fun totalBytes(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    companion object {
+        /** UUID path segment hashed so arbitrary input can never escape root. */
+        fun keyFor(uniqueId: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(uniqueId.toByteArray())
+            return digest.joinToString("") { "%02x".format(it) }.take(32)
+        }
+
+        fun safeRevision(revision: String?): String {
+            if (revision.isNullOrBlank()) return "legacy"
+            val digest = MessageDigest.getInstance("SHA-256").digest(revision.toByteArray())
+            return digest.joinToString("") { "%02x".format(it) }.take(16)
+        }
+
+        fun sha256(file: File): String =
+            MessageDigest.getInstance("SHA-256").let { md ->
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        md.update(buffer, 0, read)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) }
+            }
+
+        fun matches(file: File, expectedSize: Long?, expectedChecksum: String?): Boolean {
+            if (!file.exists()) return false
+            if (expectedSize != null && expectedSize > 0 && file.length() != expectedSize) return false
+            return expectedChecksum.isNullOrBlank() ||
+                sha256(file).equals(expectedChecksum, ignoreCase = true)
+        }
+    }
+}

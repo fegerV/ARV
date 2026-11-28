@@ -22,6 +22,11 @@ class ViewerManifestVideo(BaseModel):
     schedule_id: int | None = None
     expires_in_days: int | None = None
     selected_at: str | None = None
+    # Optional fields for V-Portal 1.1.0 offline packages. Absent on older
+    # payloads; old clients ignore them. Revisions, not URLs/IDs, are cache keys.
+    video_revision: str | None = None
+    video_size_bytes: int | None = None
+    video_checksum: str | None = None
 
 
 # Stable manifest version for client compatibility; bump when breaking changes are introduced.
@@ -39,3 +44,8 @@ class ViewerManifestResponse(BaseModel):
     video: ViewerManifestVideo
     expires_at: str
     status: str
+    marker_revision: str | None = None
+    marker_size_bytes: int | None = None
+    marker_checksum: str | None = None
+    next_change_at: str | None = None
+    offline_valid_until: str | None = None

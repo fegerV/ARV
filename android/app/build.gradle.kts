@@ -17,8 +17,8 @@ android {
         applicationId = "ru.neuroimagen.arviewer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.6"
+        versionCode = 7
+        versionName = "1.1.0"
         buildConfigField("String", "API_BASE_URL", "\"https://ar.neuroimagen.ru\"")
     }
 
@@ -123,4 +123,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Offline download tests simulate timeout, partial responses and 403 URL expiry.
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

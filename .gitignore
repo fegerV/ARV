@@ -81,6 +81,10 @@ ssl/*.p12
 ARV/android/app/google-services.json
 **/google-services.json
 **/GoogleService-Info.plist
+# Android release signing material must never be committed
+**/keystore.properties
+**/*.keystore
+**/*.jks
 
 # Runtime data
 data/alerts/queue.jsonl

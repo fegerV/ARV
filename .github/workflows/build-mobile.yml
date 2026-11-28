@@ -61,6 +61,23 @@ jobs:
 
           python3 -m json.tool "$target_file" > /dev/null
 
+      - name: Unit tests and lint
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-lint-reports
+          path: |
+            android/app/build/test-results/testDebugUnitTest
+            android/app/build/reports/tests/testDebugUnitTest
+            android/app/build/reports/lint-results-debug.html
+          retention-days: 14
+
       - name: Build debug APK
         run: |
           cd android

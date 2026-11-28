@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### V-Portal 1.1.0 (Android, в работе)
+
+- Безопасные ошибки: пользовательские сообщения строятся только из строковых
+  ресурсов; URL/IP/HTTP-коды/тексты исключений удалены из UI, добавлен
+  `LogRedactor` для логов.
+- Версия увеличена до `1.1.0` (`versionCode = 7`); `applicationId` и подпись
+  сохраняются.
+- Foundation офлайн-контента: `DownloadState`, `OfflineFileStore` (`.part`,
+  атомарный rename, size/checksum), `FullFileDownloader` (Range resume, cancel,
+  retries, refresh 403), `SavedCodeStore` (дедупликация по UUID), JVM-тесты.
+- Viewer Manifest v1 дополнился необязательными полями ревизий/размеров/срока
+  офлайн-доступности; старые клиенты их игнорируют.
+- Добавлены `docs/V-PORTAL-1.1.0-PLAN.md` и
+  `docs/OFFLINE-CONTENT-ARCHITECTURE.md`; CI Android запускает unit-тесты и lint.
+- **Офлайн-воспроизведение пока НЕ объявляется готовым**: нет проверки на
+  физическом устройстве в авиарежиме.
+
 ### Фиксация релизных ошибок (2026-11-28)
 
 - Playwright CI: миграции и тестовый сервер теперь читают `.env.test`

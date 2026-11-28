@@ -24,5 +24,8 @@ data class ViewerManifestVideo(
     @SerializedName("is_active") val isActive: Boolean? = null,
     @SerializedName("rotation_type") val rotationType: String? = null,
     @SerializedName("subscription_end") val subscriptionEnd: String? = null,
-    @SerializedName("video_created_at") val videoCreatedAt: String? = null
+    @SerializedName("video_created_at") val videoCreatedAt: String? = null,
+    @SerializedName("video_revision") val videoRevision: String? = null,
+    @SerializedName("video_size_bytes") val videoSizeBytes: Long? = null,
+    @SerializedName("video_checksum") val videoChecksum: String? = null
 )

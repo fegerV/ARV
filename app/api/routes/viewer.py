@@ -145,6 +145,9 @@ def _manifest_etag(payload: dict) -> str:
         "thumbnail_url": video.get("thumbnail_url"),
         "selection_source": video.get("selection_source"),
         "schedule_id": video.get("schedule_id"),
+        "video_revision": video.get("video_revision"),
+        "marker_revision": payload.get("marker_revision"),
+        "offline_valid_until": payload.get("offline_valid_until"),
     }
     digest = hashlib.sha256(
         json.dumps(identity, sort_keys=True, default=str).encode("utf-8")
@@ -744,6 +747,24 @@ async def _build_manifest(
     ar_content_id = ar_content.id
     expires_at_str = expiry_date.isoformat() if hasattr(expiry_date, "isoformat") else str(expiry_date)
 
+    # Read all offline metadata before the commit below expires ORM instances.
+    video_size_bytes = getattr(video, "size_bytes", None)
+    video_revision = (
+        video.updated_at.isoformat()
+        if getattr(video, "updated_at", None) is not None else None
+    )
+    marker_revision = (
+        ar_content.updated_at.isoformat()
+        if getattr(ar_content, "updated_at", None) is not None else None
+    )
+    video_subscription_end = getattr(video, "subscription_end", None)
+    offline_until = expiry_date
+    if video_subscription_end is not None:
+        candidate = video_subscription_end.replace(tzinfo=None) if video_subscription_end.tzinfo else video_subscription_end
+        if candidate < offline_until:
+            offline_until = candidate
+    offline_valid_until = offline_until.isoformat() if hasattr(offline_until, "isoformat") else str(offline_until)
+
     # ── Increment views & create analytics session (best-effort) ─────
     # MUST happen after all ORM attribute reads above.
     await _record_view(ar_content, request, db)
@@ -762,6 +783,9 @@ async def _build_manifest(
         schedule_id=schedule_id,
         expires_in_days=expires_in,
         selected_at=datetime.now(timezone.utc).isoformat(),
+        video_revision=video_revision,
+        video_size_bytes=video_size_bytes,
+        video_checksum=None,  # checksums are produced by the storage provider
     )
     response = ViewerManifestResponse(
         manifest_version=VIEWER_MANIFEST_VERSION,
@@ -772,6 +796,11 @@ async def _build_manifest(
         video=video_payload,
         expires_at=expires_at_str,
         status=ar_status,
+        marker_revision=marker_revision,
+        marker_size_bytes=None,
+        marker_checksum=None,
+        next_change_at=None,
+        offline_valid_until=offline_valid_until,
     )
     payload = response.model_dump(mode="json")
 
