@@ -117,6 +117,9 @@ dependencies {
     // ML Kit Barcode Scanning
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
 
+    // Background upload of offline diagnostic events (bounded retries)
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     // Firebase Crashlytics
     implementation(platform("com.google.firebase:firebase-bom:33.6.0"))
     implementation("com.google.firebase:firebase-crashlytics-ktx")

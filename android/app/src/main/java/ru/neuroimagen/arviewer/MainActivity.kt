@@ -37,6 +37,18 @@ import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.SavedCode
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
 import javax.inject.Inject
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import com.google.ar.core.ArCoreApk
+import ru.neuroimagen.arviewer.data.model.ArCoreCheckState
+import ru.neuroimagen.arviewer.data.model.DeviceDiagnosticPayload
+import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticQueue
+import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticWorker
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import ru.neuroimagen.arviewer.ar.ArSessionHelper
 import ru.neuroimagen.arviewer.databinding.ActivityMainBinding
 import ru.neuroimagen.arviewer.databinding.DialogInfoOverlayBinding
@@ -67,6 +79,8 @@ class MainActivity : AppCompatActivity() {
 
     @Inject
     lateinit var gson: Gson
+
+    private var observedDownloadId: String? = null
 
     // ── Permission request at startup ────────────────────────────────
 
@@ -112,6 +126,9 @@ class MainActivity : AppCompatActivity() {
 
         binding.buttonScanQr.setOnClickListener { openQrScanner() }
         binding.buttonTryDemo.setOnClickListener { openDemoMode() }
+        binding.buttonSavedCodes.setOnClickListener {
+            startActivity(Intent(this, SavedCodesActivity::class.java))
+        }
         binding.buttonOpenFromFile.setOnClickListener { pickImageLauncher.launch("image/*") }
         binding.buttonHowItWorks.setOnClickListener {
             showInfoDialog(R.string.dialog_how_to_use_title, R.string.dialog_how_to_use_body)
@@ -125,6 +142,7 @@ class MainActivity : AppCompatActivity() {
 
         observeUiState()
         requestRequiredPermissions()
+        scheduleDeviceDiagnostics()
         handleIntent(intent)
     }
 
@@ -155,7 +173,10 @@ class MainActivity : AppCompatActivity() {
                 viewModel.uiState.collect { state ->
                     when (state) {
                         is MainViewModel.UiState.Input -> showMainPanel()
-                        is MainViewModel.UiState.Loading -> showLoadingPanel()
+                        is MainViewModel.UiState.Loading -> {
+                            showLoadingPanel()
+                            viewModel.lastAttemptedUniqueId?.let { observeDownloadProgress(it) }
+                        }
                         is MainViewModel.UiState.Error -> {
                             val userMessage = ViewerErrorMessages.userMessage(state.viewerError)
                             val message = getString(
@@ -382,6 +403,65 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Intent.ACTION_VIEW, webUri))
+        }
+    }
+
+    /**
+     * Non-intrusive compatibility check: no install prompt until the user
+     * actually chooses AR. Diagnostics are queued locally and uploaded by
+     * WorkManager; they never block the UI.
+     */
+    private fun scheduleDeviceDiagnostics() {
+        val queue = DeviceDiagnosticQueue(this)
+        val availability = runCatching { ArCoreApk.getInstance().checkAvailability(this) }.getOrNull()
+        val state = ArCoreCheckState.fromName(availability?.name)
+        queue.enqueue(
+            DeviceDiagnosticPayload(
+                eventId = UUID.randomUUID().toString(),
+                installationId = queue.installationId,
+                appVersion = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                apiLevel = android.os.Build.VERSION.SDK_INT,
+                androidVersion = android.os.Build.VERSION.RELEASE,
+                manufacturer = android.os.Build.MANUFACTURER,
+                deviceModel = android.os.Build.MODEL,
+                arcoreCheck = state.apiValue,
+            ),
+        )
+        val request = PeriodicWorkRequestBuilder<DeviceDiagnosticWorker>(12, TimeUnit.HOURS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+            "device_diagnostics",
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    /** Real progress from the download layer; no timer-based fake percentages. */
+    private fun observeDownloadProgress(uniqueId: String) {
+        if (observedDownloadId == uniqueId) return
+        observedDownloadId = uniqueId
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                offlineContentRepository.progress(uniqueId).collect { state ->
+                    val percent = state.percent
+                    binding.progressDownload.visibility = View.VISIBLE
+                    binding.textDownloadProgress.visibility = View.VISIBLE
+                    binding.progressDownload.isIndeterminate = percent == null
+                    if (percent != null) binding.progressDownload.progress = percent
+                    val mb = "%.1f".format(state.bytesReceived / (1024f * 1024f))
+                    binding.textDownloadProgress.text = when {
+                        state.error != null -> getString(R.string.saved_status_failed)
+                        percent != null -> "$mb MB · $percent%"
+                        else -> getString(R.string.download_waiting) + " · $mb MB"
+                    }
+                }
+            }
         }
     }
 

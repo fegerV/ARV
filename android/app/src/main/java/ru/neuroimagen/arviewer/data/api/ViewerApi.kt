@@ -2,10 +2,13 @@ package ru.neuroimagen.arviewer.data.api
 
 import okhttp3.ResponseBody
 import retrofit2.Response
+import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Url
 import ru.neuroimagen.arviewer.data.model.ContentCheckResponse
+import ru.neuroimagen.arviewer.data.model.DeviceDiagnosticPayload
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.model.ViewerManifestVideo
 
@@ -31,4 +34,7 @@ interface ViewerApi {
      */
     @GET
     suspend fun downloadImage(@Url url: String): Response<ResponseBody>
+
+    @POST("api/analytics/mobile/device-diagnostics")
+    suspend fun recordDeviceDiagnostic(@Body payload: DeviceDiagnosticPayload): Response<Unit>
 }

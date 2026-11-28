@@ -15,7 +15,7 @@ import java.io.File
  */
 interface OfflineContentRepository {
     fun progress(uniqueId: String): StateFlow<DownloadProgress>
-    suspend fun ensureReady(manifest: ViewerManifest, uniqueId: String): Boolean
+    suspend fun ensureReady(manifest: ViewerManifest, uniqueId: String, force: Boolean = false): Boolean
     suspend fun readyVideoFile(uniqueId: String, revision: String?): File?
     fun cancel(uniqueId: String)
 }
@@ -43,7 +43,11 @@ class OfflineContentRepositoryImpl(
         return file.takeIf { it.exists() }
     }
 
-    override suspend fun ensureReady(manifest: ViewerManifest, uniqueId: String): Boolean {
+    override suspend fun ensureReady(
+        manifest: ViewerManifest,
+        uniqueId: String,
+        force: Boolean,
+    ): Boolean {
         val lock = locks.getOrPut(uniqueId) { Mutex() }
         return lock.withLock {
             cancelled.remove(uniqueId)
@@ -51,6 +55,13 @@ class OfflineContentRepositoryImpl(
             val videoRevision = manifest.video.videoRevision
             val marker = files.markerFile(uniqueId, markerRevision)
             val video = files.videoFile(uniqueId, videoRevision)
+
+            if (force) {
+                files.discard(marker)
+                files.discard(video)
+                marker.delete()
+                video.delete()
+            }
 
             if (marker.exists() && video.exists()) {
                 emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)

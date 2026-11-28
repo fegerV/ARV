@@ -126,6 +126,47 @@
                     </LinearLayout>
 
                     <LinearLayout
+                        android:id="@+id/button_saved_codes"
+                        android:layout_width="match_parent"
+                        android:layout_height="56dp"
+                        android:layout_marginTop="9dp"
+                        android:background="@drawable/home_secondary_row_background"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?attr/selectableItemBackground"
+                        android:gravity="center_vertical"
+                        android:minHeight="56dp"
+                        android:orientation="horizontal"
+                        android:paddingStart="13dp"
+                        android:paddingEnd="11dp">
+
+                        <ImageView
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_qr_badge"
+                            app:tint="@color/home_row_icon" />
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:includeFontPadding="false"
+                            android:text="@string/saved_codes"
+                            android:textColor="@color/home_row_text"
+                            android:textSize="18sp"
+                            android:textStyle="bold" />
+
+                        <ImageView
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_chevron_right"
+                            app:tint="@color/home_row_icon" />
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:id="@+id/button_check_ar_support"
                         android:layout_width="match_parent"
                         android:layout_height="56dp"
@@ -337,6 +378,23 @@
                 android:textColor="@android:color/white"
                 android:textSize="16sp" />
 
+            <ProgressBar
+                android:id="@+id/progress_download"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="220dp"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:max="100"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/text_download_progress"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="@android:color/white"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
     </FrameLayout>

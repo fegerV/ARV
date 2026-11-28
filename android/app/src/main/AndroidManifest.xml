@@ -62,6 +62,11 @@
             android:screenOrientation="portrait"
             android:theme="@style/Theme.VPortal.NoActionBar" />
         <activity
+            android:name=".SavedCodesActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.VPortal.NoActionBar" />
+        <activity
             android:name=".DemoIntroActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

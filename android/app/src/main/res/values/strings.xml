@@ -130,6 +130,29 @@
     <string name="audio_enable">Включить звук</string>
     <string name="audio_disable">Выключить звук</string>
     <string name="recording_timer">Время записи</string>
+    <string name="saved_codes">Мои коды</string>
+    <string name="saved_codes_title">Мои коды</string>
+    <string name="saved_codes_search">Поиск по названию</string>
+    <string name="saved_filter_all">Все</string>
+    <string name="saved_filter_offline">Доступные офлайн</string>
+    <string name="saved_filter_favorites">Избранное</string>
+    <string name="saved_filter_need_download">Требуют загрузки</string>
+    <string name="saved_open">Открыть AR</string>
+    <string name="saved_download">Скачать историю</string>
+    <string name="saved_update">Обновить</string>
+    <string name="saved_rename">Переименовать</string>
+    <string name="saved_show_code">Показать код</string>
+    <string name="saved_share">Поделиться ссылкой</string>
+    <string name="saved_favorite">В избранное</string>
+    <string name="saved_remove_files">Удалить файлы</string>
+    <string name="saved_remove_code">Удалить код</string>
+    <string name="saved_empty">Здесь появятся ваши AR-коды</string>
+    <string name="saved_status_ready">Доступен офлайн</string>
+    <string name="saved_status_queued">Требуется загрузка</string>
+    <string name="saved_status_downloading">Загрузка</string>
+    <string name="saved_status_failed">Ошибка загрузки</string>
+    <string name="saved_status_expired">Срок истёк</string>
+    <string name="download_waiting">Подготовка загрузки</string>
     <string name="error_microphone_required">Для записи со звуком нужен доступ к микрофону</string>
     
     <!-- Device Compatibility -->
@@ -178,6 +201,7 @@ V-Portal подходит для:<br/><br/>
 • ресторанных меню<br/>
 • сувениров и полиграфии<br/><br/>
 Для корректной работы требуется доступ к камере устройства.<br/><br/>
+Для улучшения совместимости приложение отправляет обезличенные диагностические события о поддержке ARCore (модель устройства, версия Android и результат проверки). Они не содержат IMEI, серийных номеров, контактов или изображений и отправляются только при подключении к сети.<br/><br/>
 © 2026 Vertex Art
 ]]></string>
     <string name="dialog_support_body"><![CDATA[

@@ -33,6 +33,29 @@
     <string name="audio_disable">Mute</string>
     <string name="recording">Recording</string>
     <string name="recording_timer">Recording time</string>
+    <string name="saved_codes">My codes</string>
+    <string name="saved_codes_title">My codes</string>
+    <string name="saved_codes_search">Search by name</string>
+    <string name="saved_filter_all">All</string>
+    <string name="saved_filter_offline">Available offline</string>
+    <string name="saved_filter_favorites">Favorites</string>
+    <string name="saved_filter_need_download">Need download</string>
+    <string name="saved_open">Open AR</string>
+    <string name="saved_download">Download story</string>
+    <string name="saved_update">Update</string>
+    <string name="saved_rename">Rename</string>
+    <string name="saved_show_code">Show code</string>
+    <string name="saved_share">Share link</string>
+    <string name="saved_favorite">Favorite</string>
+    <string name="saved_remove_files">Remove files</string>
+    <string name="saved_remove_code">Remove code</string>
+    <string name="saved_empty">Your AR codes will appear here</string>
+    <string name="saved_status_ready">Available offline</string>
+    <string name="saved_status_queued">Download required</string>
+    <string name="saved_status_downloading">Downloading</string>
+    <string name="saved_status_failed">Download failed</string>
+    <string name="saved_status_expired">Expired</string>
+    <string name="download_waiting">Preparing download</string>
     <string name="error_microphone_required">Microphone access is required for recording with sound</string>
 
     <!-- Device compatibility errors -->
@@ -111,6 +134,7 @@ V-Portal is suitable for:<br/><br/>
 • restaurant menus<br/>
 • souvenirs and printed products<br/><br/>
 Camera access is required for proper operation.<br/><br/>
+To improve compatibility, the app sends anonymous ARCore diagnostics (device model, Android version and check result). They contain no IMEI, serial number, contacts or camera images and are uploaded only when a network connection is available.<br/><br/>
 © 2026 Vertex Art
 ]]></string>
     <string name="dialog_support_body"><![CDATA[
