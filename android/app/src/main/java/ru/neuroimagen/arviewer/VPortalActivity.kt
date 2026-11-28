@@ -60,10 +60,12 @@ import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import dagger.hilt.android.AndroidEntryPoint
 import ru.neuroimagen.arviewer.ui.VPortalViewModel
 import ru.neuroimagen.arviewer.util.CrashReporter
+import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
 import ru.neuroimagen.arviewer.recording.ArRecorder
 import java.io.File
 import java.io.FileInputStream
 import java.io.OutputStream
+import javax.inject.Inject
 
 /**
  * AR viewer scene: camera, ARCore Augmented Image, video overlay,
@@ -78,6 +80,9 @@ import java.io.OutputStream
 class VPortalActivity : AppCompatActivity() {
 
     private val viewModel: VPortalViewModel by viewModels()
+
+    @Inject
+    lateinit var offlineFileStore: OfflineFileStore
 
     private var arSession: Session? = null
     private var exoPlayer: ExoPlayer? = null
@@ -656,6 +661,22 @@ class VPortalActivity : AppCompatActivity() {
 
     private fun buildVideoMediaSource(manifest: ViewerManifest): MediaSource {
         val videoUrl = manifest.video.videoUrl
+        // A verified, fully downloaded file wins over the network cache. This
+        // is what makes playback work after the internet is disconnected.
+        val localVideo = offlineFileStore.videoFile(manifest.uniqueId, manifest.video.videoRevision)
+            .takeIf {
+                it.exists() && OfflineFileStore.matches(
+                    it,
+                    manifest.video.videoSizeBytes,
+                    manifest.video.videoChecksum,
+                )
+            }
+        if (localVideo != null) {
+            val localItem = MediaItem.Builder().setUri(android.net.Uri.fromFile(localVideo)).build()
+            return ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this))
+                .createMediaSource(localItem)
+        }
+
         val assetUri = when {
             videoUrl.startsWith("asset://") -> {
                 val path = videoUrl.removePrefix("asset://").trimStart('/')

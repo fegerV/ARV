@@ -21,6 +21,7 @@ import ru.neuroimagen.arviewer.data.api.ViewerApi
 import ru.neuroimagen.arviewer.data.cache.MarkerCache
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.repository.ViewerRepository
+import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
 import ru.neuroimagen.arviewer.util.CrashReporter
 import javax.inject.Inject
 import kotlin.math.max
@@ -37,6 +38,7 @@ class VPortalViewModel @Inject constructor(
     private val viewerRepository: ViewerRepository,
     private val viewerApi: ViewerApi,
     private val gson: Gson,
+    private val offlineFileStore: OfflineFileStore,
 ) : ViewModel() {
 
     /** Screen states for the AR viewer. */
@@ -104,7 +106,7 @@ class VPortalViewModel @Inject constructor(
     private fun loadMarkerBitmap(manifest: ViewerManifest) {
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                fetchBitmap(manifest.uniqueId, manifest.markerImageUrl)
+                fetchBitmap(manifest.uniqueId, manifest.markerImageUrl, manifest.markerRevision)
             }
             _uiState.value = if (bitmap != null) {
                 UiState.Ready(manifest, bitmap)
@@ -126,10 +128,15 @@ class VPortalViewModel @Inject constructor(
      * 2–3 s, while 1024×682 takes ≈300 ms — the main reason second opens
      * felt as slow as the first.
      */
-    private suspend fun fetchBitmap(uniqueId: String, url: String): Bitmap? {
+    private suspend fun fetchBitmap(uniqueId: String, url: String, revision: String? = null): Bitmap? {
         val raw = when {
             url.startsWith("asset://") -> loadBitmapFromAssets(url)
             else -> {
+                // A verified offline marker avoids any network request.
+                val offlineMarker = offlineFileStore.markerFile(uniqueId, revision)
+                if (offlineMarker.exists()) {
+                    BitmapFactory.decodeFile(offlineMarker.absolutePath)?.let { return scaleForArCore(it) }
+                }
                 val absoluteUrl = absoluteMarkerUrl(url)
                 MarkerCache.get(appContext, uniqueId)
                     ?: run {

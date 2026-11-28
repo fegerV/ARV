@@ -31,6 +31,12 @@ import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.gson.Gson
+import ru.neuroimagen.arviewer.data.model.ViewerManifest
+import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
+import ru.neuroimagen.arviewer.data.offline.SavedCode
+import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
+import javax.inject.Inject
 import ru.neuroimagen.arviewer.ar.ArSessionHelper
 import ru.neuroimagen.arviewer.databinding.ActivityMainBinding
 import ru.neuroimagen.arviewer.databinding.DialogInfoOverlayBinding
@@ -52,6 +58,15 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
+
+    @Inject
+    lateinit var savedCodeStore: SavedCodeStore
+
+    @Inject
+    lateinit var offlineContentRepository: OfflineContentRepository
+
+    @Inject
+    lateinit var gson: Gson
 
     // ── Permission request at startup ────────────────────────────────
 
@@ -150,6 +165,7 @@ class MainActivity : AppCompatActivity() {
                             showErrorPanel(message, state.retryable)
                         }
                         is MainViewModel.UiState.NavigateToAr -> {
+                            rememberCode(state.manifestJson, state.uniqueId)
                             navigateToVPortal(state.manifestJson, state.uniqueId)
                             viewModel.onNavigated()
                         }
@@ -366,6 +382,39 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Intent.ACTION_VIEW, webUri))
+        }
+    }
+
+    /** Save the code and start a full offline download in the background. */
+    private fun rememberCode(manifestJson: String, uniqueId: String) {
+        val manifest = runCatching {
+            gson.fromJson(manifestJson, ViewerManifest::class.java)
+        }.getOrNull() ?: return
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val existing = savedCodeStore.find(uniqueId)
+            savedCodeStore.save(
+                SavedCode(
+                    uniqueId = uniqueId,
+                    displayName = existing?.displayName
+                        ?: manifest.orderNumber.ifBlank { "AR-код" },
+                    orderNumber = manifest.orderNumber,
+                    publicLink = "/view/$uniqueId",
+                    addedAtMillis = existing?.addedAtMillis ?: System.currentTimeMillis(),
+                    lastOpenedAtMillis = System.currentTimeMillis(),
+                    lastUpdatedAtMillis = existing?.lastUpdatedAtMillis ?: 0L,
+                    isFavorite = existing?.isFavorite ?: false,
+                    status = existing?.status ?: ru.neuroimagen.arviewer.data.offline.DownloadStatus.QUEUED,
+                ),
+            )
+            savedCodeStore.markOpened(uniqueId, System.currentTimeMillis())
+            val ready = offlineContentRepository.ensureReady(manifest, uniqueId)
+            savedCodeStore.setStatus(
+                uniqueId,
+                if (ready) ru.neuroimagen.arviewer.data.offline.DownloadStatus.READY
+                else ru.neuroimagen.arviewer.data.offline.DownloadStatus.FAILED,
+                System.currentTimeMillis(),
+            )
         }
     }
 
