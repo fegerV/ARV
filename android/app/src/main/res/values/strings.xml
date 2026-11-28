@@ -127,6 +127,9 @@
     <string name="error_arcore_session">Не удалось запустить AR-сессию. Попробуйте перезапустить приложение.</string>
     <string name="error_marker_quality">Изображение маркера не подходит для AR-распознавания.\n\nАвтоматическое отслеживание работает лучше с фотографиями, содержащими чёткие детали и контрастные элементы.\n\nПопробуйте загрузить другое фото в личном кабинете.</string>
     <string name="error_video_playback">Ошибка воспроизведения видео. Попробуйте ещё раз.</string>
+    <string name="audio_enable">Включить звук</string>
+    <string name="audio_disable">Выключить звук</string>
+    <string name="recording_timer">Время записи</string>
     <string name="error_microphone_required">Для записи со звуком нужен доступ к микрофону</string>
     
     <!-- Device Compatibility -->

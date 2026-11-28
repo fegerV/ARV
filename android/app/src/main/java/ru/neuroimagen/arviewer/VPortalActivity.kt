@@ -28,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
@@ -93,8 +95,16 @@ class VPortalActivity : AppCompatActivity() {
     private var floatingVideoAspectRatio = DEFAULT_FLOATING_VIDEO_ASPECT_RATIO
     private var isMarkerTracking = false
     private var hasTrackedMarkerOnce = false
-    private var recordButton: Button? = null
-    private var recordQualityButton: Button? = null
+    // User choice for the current viewing session. Floating mode starts muted.
+    private var floatingAudioEnabled = false
+    private var recordButton: ImageButton? = null
+    private var recordQualityButton: ImageButton? = null
+    private var audioButton: ImageButton? = null
+    private var recordingIndicator: TextView? = null
+    private var recordingTimer: TextView? = null
+    private var recordingHandler: Handler? = null
+    private var recordingStartMillis = 0L
+    private var recordingTimerRunnable: Runnable? = null
     private var currentZoom = 1.0f
     private var scaleDetector: ScaleGestureDetector? = null
     private var activityCreateTime = 0L
@@ -144,16 +154,22 @@ class VPortalActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         arSession?.resume()
+        exoPlayer?.takeIf { it.playbackState == Player.STATE_READY }?.playWhenReady = true
+        applyAudioState()
     }
 
     override fun onPause() {
         super.onPause()
         stopRecordingIfActive()
+        exoPlayer?.playWhenReady = false
+        floatingVideoPlayer?.playWhenReady = false
         arSession?.pause()
     }
 
     override fun onDestroy() {
         stopLoadingTipsCycle()
+        stopRecordingTimer()
+        trackingPendingRunnable?.let { trackingHandler?.removeCallbacks(it) }
         stopRecordingIfActive()
         hideFloatingVideoOverlay()
         arVideoSurface?.release()
@@ -412,14 +428,36 @@ class VPortalActivity : AppCompatActivity() {
             stopAllVideoPlayback()
             finish()
         }
-        root.findViewById<Button>(R.id.button_capture_photo).setOnClickListener {
+        root.findViewById<ImageButton>(R.id.button_capture_photo).setOnClickListener {
             capturePhoto(glView)
         }
-        recordButton = root.findViewById<Button>(R.id.button_record_video).apply {
+        recordButton = root.findViewById<ImageButton>(R.id.button_record_video).apply {
             setOnClickListener { toggleRecording() }
         }
-        recordQualityButton = root.findViewById<Button>(R.id.button_record_quality).apply {
+        recordQualityButton = root.findViewById<ImageButton>(R.id.button_record_quality).apply {
             setOnClickListener { cycleRecordingQuality() }
+        }
+        audioButton = root.findViewById<ImageButton>(R.id.button_audio).apply {
+            setOnClickListener {
+                floatingAudioEnabled = !floatingAudioEnabled
+                updateAudioButtonIcon()
+                applyAudioState()
+            }
+        }
+        recordingIndicator = root.findViewById(R.id.text_recording_indicator)
+        recordingTimer = root.findViewById(R.id.text_recording_timer)
+
+        // Respect system/navigation bars and display cutouts on small screens.
+        val bottomBar = root.findViewById<View>(R.id.ar_bottom_bar)
+        ViewCompat.setOnApplyWindowInsetsListener(bottomBar) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                view.paddingStart,
+                view.paddingTop,
+                view.paddingEnd,
+                bars.bottom + (8 * resources.displayMetrics.density).toInt(),
+            )
+            insets
         }
         initRecordingQuality()
         setContentView(root)
@@ -498,19 +536,45 @@ class VPortalActivity : AppCompatActivity() {
 
     private fun doStartRecording(renderer: ArRenderer, enableAudio: Boolean) {
         val tempFile = File(cacheDir, "ar_record_${System.currentTimeMillis()}.mp4")
-        recordButton?.text = getString(R.string.stop_recording)
+        recordButton?.contentDescription = getString(R.string.stop_recording)
         recordQualityButton?.isEnabled = false
         recordQualityButton?.alpha = 0.7f
+        recordingIndicator?.visibility = View.VISIBLE
+        recordingTimer?.visibility = View.VISIBLE
+        recordingStartMillis = System.currentTimeMillis()
+        startRecordingTimer()
         renderer.startRecording(tempFile, selectedRecordingConfig, enableAudio) { outputPath ->
-            recordButton?.text = getString(R.string.record_video)
+            stopRecordingTimer()
+            recordButton?.contentDescription = getString(R.string.record_video)
             recordQualityButton?.isEnabled = true
             recordQualityButton?.alpha = 1f
+            recordingIndicator?.visibility = View.GONE
+            recordingTimer?.visibility = View.GONE
             if (outputPath != null) {
                 saveVideoToGallery(File(outputPath))
             } else {
                 Toast.makeText(this, R.string.video_save_failed, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun startRecordingTimer() {
+        val handler = Handler(mainLooper).also { recordingHandler = it }
+        val runnable = object : Runnable {
+            override fun run() {
+                val seconds = (System.currentTimeMillis() - recordingStartMillis) / 1000
+                recordingTimer?.text = String.format("%02d:%02d", seconds / 60, seconds % 60)
+                handler.postDelayed(this, 1000)
+            }
+        }
+        recordingTimerRunnable = runnable
+        handler.post(runnable)
+    }
+
+    private fun stopRecordingTimer() {
+        recordingTimerRunnable?.let { recordingHandler?.removeCallbacks(it) }
+        recordingTimerRunnable = null
+        recordingHandler = null
     }
 
     private fun stopRecordingIfActive() {
@@ -709,13 +773,25 @@ class VPortalActivity : AppCompatActivity() {
      * between marker-attached and floating screen-centered modes.
      */
     private fun onMarkerTrackingChanged(isTracking: Boolean) {
+        // Hysteresis: unstable tracking must not flicker the overlay/audio.
+        trackingPendingRunnable?.let { trackingHandler?.removeCallbacks(it) }
+        val runnable = Runnable { applyMarkerTracking(isTracking) }
+        trackingPendingRunnable = runnable
+        trackingHandler = Handler(mainLooper)
+        trackingHandler?.postDelayed(runnable, 250L)
+    }
+
+    private var trackingHandler: Handler? = null
+    private var trackingPendingRunnable: Runnable? = null
+
+    private fun applyMarkerTracking(isTracking: Boolean) {
         val player = exoPlayer ?: return
         isMarkerTracking = isTracking
         if (isTracking) {
             hasTrackedMarkerOnce = true
             hideFloatingVideoOverlay()
             arVideoSurface?.let { player.setVideoSurface(it) }
-            player.volume = 1f
+            applyAudioState()
             player.playWhenReady = true
             Log.d(TAG, "Marker tracked — video playing, unmuted")
         } else {
@@ -723,8 +799,7 @@ class VPortalActivity : AppCompatActivity() {
                 return
             }
             showFloatingVideoOverlay()
-            player.volume = 0f
-            floatingVideoPlayer?.volume = 0f
+            applyAudioState()
             player.playWhenReady = true
             Log.d(TAG, "Marker lost — video continues muted in floating mode")
         }
@@ -739,18 +814,37 @@ class VPortalActivity : AppCompatActivity() {
         if (!overlay.isAvailable) return
         overlayPlayer.setVideoTextureView(overlay)
         overlayPlayer.seekTo(mainPlayer.currentPosition)
-        overlayPlayer.volume = 0f
         overlayPlayer.playWhenReady = true
-        mainPlayer.volume = 0f
+        audioButton?.visibility = View.VISIBLE
+        updateAudioButtonIcon()
+        applyAudioState()
     }
 
     private fun hideFloatingVideoOverlay() {
         floatingVideoPlayer?.apply {
             exoPlayer?.seekTo(currentPosition)
             playWhenReady = false
-            volume = 0f
         }
         floatingVideoOverlay?.visibility = View.GONE
+        audioButton?.visibility = View.GONE
+        applyAudioState()
+    }
+
+    /** Exactly one player may be audible; the floating choice persists in-session. */
+    private fun applyAudioState() {
+        val floatingVisible = floatingVideoOverlay?.visibility == View.VISIBLE
+        exoPlayer?.volume = if (floatingVisible) 0f else 1f
+        floatingVideoPlayer?.volume = if (floatingVisible && floatingAudioEnabled) 1f else 0f
+    }
+
+    private fun updateAudioButtonIcon() {
+        val button = audioButton ?: return
+        button.setImageResource(
+            if (floatingAudioEnabled) R.drawable.ic_volume_on else R.drawable.ic_volume_off,
+        )
+        button.contentDescription = getString(
+            if (floatingAudioEnabled) R.string.audio_disable else R.string.audio_enable,
+        )
     }
 
     private fun resolveVideoAspectRatio(manifest: ViewerManifest): Float {

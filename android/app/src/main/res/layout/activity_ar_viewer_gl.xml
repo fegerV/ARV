@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
@@ -31,38 +32,90 @@
         android:src="@drawable/ic_arrow_back"
         android:tint="@android:color/white" />
 
+    <!-- Floating-mode audio button appears only while the video is detached. -->
+    <ImageButton
+        android:id="@+id/button_audio"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="88dp"
+        android:background="@drawable/ar_gl_control_button_background"
+        android:contentDescription="@string/audio_enable"
+        android:padding="12dp"
+        android:scaleType="center"
+        android:src="@drawable/ic_volume_off"
+        android:visibility="gone" />
+
     <LinearLayout
-        android:layout_width="wrap_content"
+        android:id="@+id/ar_bottom_bar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="24dp"
-        android:orientation="horizontal">
+        android:background="@drawable/ar_bottom_controls_background"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
-        <Button
+        <ImageButton
             android:id="@+id/button_capture_photo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
             android:background="@drawable/ar_gl_control_button_background"
-            android:text="@string/capture_photo"
-            android:textColor="@android:color/white" />
+            android:contentDescription="@string/capture_photo"
+            android:padding="12dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_camera"
+            android:tint="@android:color/white" />
 
-        <Button
+        <ImageButton
             android:id="@+id/button_record_video"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
             android:background="@drawable/ar_gl_control_button_background"
-            android:text="@string/record_video"
-            android:textColor="@android:color/white" />
+            android:contentDescription="@string/record_video"
+            android:padding="12dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_videocam"
+            android:tint="@android:color/white" />
 
-        <Button
+        <ImageButton
             android:id="@+id/button_record_quality"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
             android:background="@drawable/ar_gl_control_button_background"
-            android:text="@string/record_quality_hd30"
-            android:textColor="@android:color/white" />
-
+            android:contentDescription="@string/record_quality_hd30"
+            android:padding="12dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_record_quality"
+            android:tint="@android:color/white" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/text_recording_indicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/ar_bottom_controls_background"
+        android:contentDescription="@string/recording"
+        android:text="@string/recording"
+        android:textColor="@android:color/white"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/text_recording_timer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="52dp"
+        android:contentDescription="@string/recording_timer"
+        android:textColor="@android:color/white"
+        android:visibility="gone"
+        tools:text="00:00" />
 </FrameLayout>

@@ -29,6 +29,10 @@
     <string name="error_arcore_session">Failed to start AR session. Try restarting the app.</string>
     <string name="error_marker_quality">Marker image is not suitable for AR tracking.\n\nAutomatic recognition works best with photos containing sharp details and high contrast.\n\nTry uploading a different photo in your account.</string>
     <string name="error_video_playback">Video playback failed. Please try again.</string>
+    <string name="audio_enable">Unmute</string>
+    <string name="audio_disable">Mute</string>
+    <string name="recording">Recording</string>
+    <string name="recording_timer">Recording time</string>
     <string name="error_microphone_required">Microphone access is required for recording with sound</string>
 
     <!-- Device compatibility errors -->
