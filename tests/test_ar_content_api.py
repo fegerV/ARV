@@ -222,7 +222,7 @@ async def test_validate_marker_reports_missing_file(monkeypatch):
         await ar_content.validate_marker(ar_content_id=51, request=_MOCK_REQUEST, db=db, current_user=SimpleNamespace(is_super_admin=True, company_id=None))
 
     assert exc_info.value.status_code == 404
-    assert exc_info.value.detail == "Marker image not found at missing/marker.jpg"
+    assert exc_info.value.detail == "Marker image not found"
 
 
 @pytest.mark.asyncio

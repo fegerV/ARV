@@ -105,6 +105,7 @@ from app.core.storage_providers import get_provider_for_company
 from app.api.deps_authz import (
     require_company_access,
     ensure_authenticated_user,
+    ensure_permission,
     require_permission,
     user_can_access_company,
 )
@@ -474,8 +475,8 @@ async def _create_ar_content(
     duration_years: int,
     photo_file: UploadFile,
     video_file: UploadFile,
-    auto_enhance: bool,
     db: AsyncSession,
+    auto_enhance: bool = True,
     background_tasks: Optional["BackgroundTasks"] = None,
 ):
     """Внутренняя функция для создания AR-контента"""
@@ -737,6 +738,9 @@ async def _create_ar_content(
         )
         
         db.add(video_record)
+        # autoflush is disabled on the session factory: the job row needs a
+        # real video_id, so assign the PK before enqueueing.
+        await db.flush()
         await enqueue_thumbnail(db, video_record.id, ar_content.id)
         await db.commit()
         await db.refresh(video_record)
@@ -746,19 +750,8 @@ async def _create_ar_content(
         await db.commit()
         await db.refresh(ar_content)
 
-        # Запускаем фоновую генерацию превью видео
-        if background_tasks is not None and video_record.video_path:
-            from app.api.routes.videos import _generate_video_thumbnail_task
-            background_tasks.add_task(
-                _generate_video_thumbnail_task,
-                video_record.id,
-                video_record.video_path,
-            )
-            logger.info(
-                "video_thumbnail_task_enqueued",
-                video_id=video_record.id,
-                video_path=video_record.video_path,
-            )
+        # Preview generation is owned by the durable MediaJob created above;
+        # the continuous worker will process it (no duplicate BackgroundTask).
 
         # ARCore: marker = photo image (no .mind generation)
         # Analyze quality and enrich metadata for Android app
@@ -1011,7 +1004,7 @@ async def regenerate_media(
     except Exception as e:
         logger.error("regenerate_media_exception", error=str(e), ar_content_id=ar_content_id, exc_info=True)
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to regenerate media: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to regenerate media")
 
     logger.info(
         "ar_content_regeneration_completed",
@@ -1205,7 +1198,7 @@ async def create_ar_content_hierarchical(
         )
         raise HTTPException(
             status_code=500,
-            detail=f"Не удалось создать AR контент: {str(e)}",
+            detail="Не удалось создать AR контент",
         )
 
 
@@ -1348,6 +1341,7 @@ async def update_ar_content(
     current_user: User = Depends(require_permission("content.manage")),
 ):
     """Update mutable AR content metadata (never changes unique_id or QR code)."""
+    ensure_permission(current_user, "content.manage")
     # Validate company and project relationship
     await validate_company_project(company_id, project_id, db)
 
@@ -1538,6 +1532,9 @@ async def update_ar_content_video(
         active_video.status = "ready"
 
     await db.commit()
+    if active_video:
+        await enqueue_thumbnail(db, active_video.id, ar_content.id, force=True)
+        await db.commit()
     await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(ar_content)
     
@@ -1679,7 +1676,7 @@ async def delete_ar_content_by_id(
     current_user: User = Depends(require_permission("content.manage")),
 ):
     """Delete AR content by ID without requiring company/project context"""
-    ensure_authenticated_user(current_user)
+    ensure_permission(current_user, "content.manage")
     # Get AR content with relations for building proper storage path
     ar_content = await get_ar_content_or_404(content_id, db, load_relations=True)
 
@@ -1761,7 +1758,7 @@ async def validate_marker(
             storage_path = (Path(settings.STORAGE_BASE_PATH) / path).resolve()
             path = direct_path if direct_path.exists() else storage_path
         if not path.exists():
-            raise HTTPException(status_code=404, detail=f"Marker image not found at {image_path}")
+            raise HTTPException(status_code=404, detail="Marker image not found")
         width = height = image_size = None
         try:
             import cv2
@@ -1797,7 +1794,7 @@ async def validate_marker(
         raise
     except Exception as e:
         logger.error("marker_validation_error", error=str(e), ar_content_id=ar_content_id, exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to validate marker: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to validate marker")
 
 
 @router.get("/ar-content/{content_id}/qr-code.svg", tags=["AR Content"])

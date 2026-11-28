@@ -305,7 +305,7 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
     )
     db = _FakeDb(execute_result=ar_content, get_result=None)
     request = SimpleNamespace(headers={"user-agent": "VertexAR/1.0 Android"}, client=SimpleNamespace(host="127.0.0.1"))
-    seen = {"rotation_updates": 0, "recorded": 0, "cached": 0}
+    seen = {"rotation_updates": 0, "recorded": 0, "cached": 0, "invalidated": 0}
 
     async def fake_get_active_video(ar_content_id, _db):
         assert ar_content_id == 11
@@ -328,6 +328,11 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
     monkeypatch.setattr(viewer, "_record_view", fake_record_view)
     monkeypatch.setattr(viewer, "_set_cached_manifest", fake_set_cached_manifest)
 
+    async def fake_invalidate(_unique_id):
+        seen["invalidated"] += 1
+
+    monkeypatch.setattr(viewer, "invalidate_manifest", fake_invalidate)
+
     response = await viewer._build_manifest(unique_id, request, db)
     payload = response.body.decode("utf-8")
 
@@ -337,7 +342,9 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
     assert '"order_number":"ORD-11"' in payload
     assert '"selection_source":"rotation"' in payload
     assert '"video_url":"https://example.test/storage/videos/clip.mp4"' in payload
-    assert seen == {"rotation_updates": 1, "recorded": 1, "cached": 1}
+    # Sequential/cyclic rotation advances state; caching this response would
+    # replay the old step, so it is invalidated and never stored.
+    assert seen == {"rotation_updates": 1, "recorded": 1, "cached": 0, "invalidated": 1}
 
 
 @pytest.mark.asyncio

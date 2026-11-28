@@ -212,7 +212,7 @@ async def validate_video(
         raise
     except Exception as exc:
         _log.warning("video_preupload_validation_failed", error=str(exc))
-        raise HTTPException(status_code=422, detail=f"Invalid video file: {exc}") from exc
+        raise HTTPException(status_code=422, detail="Invalid video file") from exc
     finally:
         if tmp_path:
             try:
@@ -274,9 +274,8 @@ async def regenerate_video_thumbnail(
     await db.commit()
     await invalidate_manifest(getattr(ar_content, "unique_id", None) if ar_content else None)
 
-    background_tasks.add_task(
-        _generate_video_thumbnail_task, video.id, video.video_path,
-    )
+    await enqueue_thumbnail(db, video.id, video.ar_content_id, force=True)
+    await db.commit()
 
     _log.info("video_thumbnail_regeneration_requested", video_id=video_id)
     return {"status": "processing", "video_id": video_id}
@@ -478,14 +477,9 @@ async def upload_videos(
             await invalidate_manifest(getattr(ar_content, "unique_id", None))
             await db.refresh(video)
 
-            # Enqueue preview generation task.
-            # For YD videos the task will download from YD to a temp file.
-            if background_tasks is not None and video.video_path:
-                background_tasks.add_task(
-                    _generate_video_thumbnail_task,
-                    video.id,
-                    video.video_path,
-                )
+            # The durable MediaJob created above is the single source of
+            # preview work; the continuous worker handles local and YD files.
+            # No BackgroundTask here: it used to race the queue.
 
             created_videos.append({
                 "id": video.id,
@@ -516,7 +510,7 @@ async def upload_videos(
             )
             raise HTTPException(
                 status_code=500,
-                detail=f"Failed to process video {upload_file.filename}: {str(exc)}",
+                detail="Failed to process video",
             )
 
     log.info("video_upload_completed", videos_count=len(created_videos))
@@ -660,7 +654,7 @@ async def set_video_active(
         
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to set active video: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to set active video")
 
 
 @router.patch("/ar-content/{content_id}/videos/{video_id}/subscription")
@@ -721,7 +715,7 @@ async def update_video_subscription(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to update subscription: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to update subscription")
 
 
 @router.patch("/ar-content/{content_id}/videos/{video_id}/rotation")
@@ -782,7 +776,7 @@ async def update_video_rotation(
         
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to update rotation: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to update rotation")
 
 
 @router.patch("/ar-content/{content_id}/videos/{video_id}/active")
@@ -833,7 +827,7 @@ async def update_video_active_flag(
     except Exception as exc:
         await db.rollback()
         log.error("update_video_active_failed", error=str(exc), content_id=content_id, video_id=video_id)
-        raise HTTPException(status_code=500, detail=f"Failed to update video active flag: {str(exc)}")
+        raise HTTPException(status_code=500, detail="Failed to update video active flag")
 
 
 @router.patch("/ar-content/{content_id}/playback-mode")
@@ -913,7 +907,7 @@ async def update_playback_mode(
     except Exception as exc:
         await db.rollback()
         log.error("update_playback_mode_failed", error=str(exc), content_id=content_id)
-        raise HTTPException(status_code=500, detail=f"Failed to update playback mode: {str(exc)}")
+        raise HTTPException(status_code=500, detail="Failed to update playback mode")
 
 
 # Schedule CRUD endpoints
@@ -1027,7 +1021,7 @@ async def create_video_schedule(
         raise
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to create schedule: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to create schedule")
 
 
 @router.patch("/ar-content/{content_id}/videos/{video_id}/schedules/{schedule_id}", response_model=VideoScheduleSchema)
@@ -1115,7 +1109,7 @@ async def update_video_schedule(
         raise
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to update schedule: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to update schedule")
 
 
 @router.delete("/ar-content/{content_id}/videos/{video_id}/schedules/{schedule_id}")
@@ -1159,7 +1153,7 @@ async def delete_video_schedule(
         
     except Exception as e:
         await db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to delete schedule: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to delete schedule")
 
 
 # Legacy endpoints (kept for backward compatibility)

@@ -2342,6 +2342,35 @@ Each event: `date`, `content_id`, `order_number`, `project_id`, `company_id`,
 `video_id`, `filename`, `source`, `warnings[]`. Warnings report overlapping
 schedule windows and subscriptions expiring within 7 days.
 
+## V-Portal compatibility guide (update checklist)
+
+- **Viewer Manifest v1**: `GET /api/viewer/ar/{unique_id}/manifest` keeps the
+  exact JSON shape and `manifest_version: "1"`. New fields are additive only.
+- **Timezone**: playback, simulator and both calendars resolve dates in the
+  administrator-configured IANA timezone (`general.timezone`, e.g.
+  `Asia/Yekaterinburg`). Instants in storage remain UTC; the simulator accepts
+  an explicit `timezone` override for testing.
+- **ETag / conditional requests**: `/manifest` emits a weak ETag over
+  playback-relevant fields plus `Cache-Control: private, max-age=30`, but
+  deliberately **never returns 304** — history switching depends on running
+  the resolver on every request. Static media URLs may be cached by the app.
+- **Cache updates**: Redis key `manifest:{unique_id}` (TTL 30 s) is invalidated
+  after every admin mutation and after a rotation-state advance. Redis outages
+  are logged and never roll back a successful save.
+- **Schedule switching**: `POST /api/admin-v2/ar-content/{id}/playback-simulate`
+  and `GET /api/admin-v2/calendar/events` call the same resolver as the
+  manifest. Adding a story or changing a rule never changes UUID/QR/link.
+- **Expiry**: content outside its term returns `403` on public marker/image and
+  manifest endpoints; video subscriptions are checked at the exact instant.
+- **Replacement**: photo and video replacement keep `unique_id`, QR and public
+  link unchanged; media jobs regenerate previews and invalidate the cache.
+- **Analytics events**: `qr_open`, `manifest_request`, `marker_detected`,
+  `video_played`, `view_end` are separate; unique visitors are client sessions,
+  not API calls. Signing is opt-in until all clients send the header.
+- **Missing/unavailable content**: `400` inactive/no marker/no video, `403`
+  expired, `404` unknown UUID, `500` generic `Manifest generation failed`
+  (internals are logged only). Do not treat a 304 as a valid manifest.
+
 The manifest response now carries additive caching headers:
 `ETag: W/"<hash>"` (computed from the playback-relevant fields only) and
 `Cache-Control: private, max-age=30`, matching the server-side Redis TTL.

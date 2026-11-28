@@ -15,6 +15,7 @@ from app.core.database import get_db
 from app.api.deps_authz import require_permission, require_resource_access
 from app.services.manifest_cache import invalidate_manifest
 from app.api.routes.auth import get_current_active_user
+from app.models.video import Video
 from app.models.video_rotation_schedule import VideoRotationSchedule
 from app.models.video_schedule import VideoSchedule
 from app.models.ar_content import ARContent
@@ -54,6 +55,13 @@ def _sanitise_payload(payload: dict[str, Any]) -> dict[str, Any]:
     Unknown keys (including ``id`` and ``ar_content_id``) are dropped.
     """
     clean: dict[str, Any] = {}
+    try:
+        return _coerce_payload(payload, clean)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid rotation payload")
+
+
+def _coerce_payload(payload: dict[str, Any], clean: dict[str, Any]) -> dict[str, Any]:
     for key, value in payload.items():
         if key not in _ROTATION_UPDATABLE_FIELDS:
             continue
@@ -80,6 +88,30 @@ def _sanitise_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
+async def validate_video_ids(clean: dict[str, Any], content_id: int, db: AsyncSession) -> None:
+    """Reject foreign or unknown video IDs before any rotation write."""
+    ids: set[int] = set()
+    default_id = clean.get("default_video_id")
+    if default_id is not None:
+        ids.add(int(default_id))
+    for item in clean.get("video_sequence") or []:
+        ids.add(int(item))
+    for rule in clean.get("date_rules") or []:
+        if isinstance(rule, dict) and rule.get("video_id") is not None:
+            ids.add(int(rule["video_id"]))
+    if not ids:
+        return
+
+    found = (await db.execute(
+        select(Video.id).where(Video.id.in_(ids), Video.ar_content_id == content_id)
+    )).scalars().all()
+    if set(found) != ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Rotation video IDs must belong to this AR content",
+        )
+
+
 # ---------------------------------------------------------------------------
 # POST  /api/rotation/ar-content/{content_id}   — create or update
 # ---------------------------------------------------------------------------
@@ -101,6 +133,7 @@ async def set_rotation(
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     clean = _sanitise_payload(payload)
+    await validate_video_ids(clean, content_id, db)
 
     stmt = select(VideoRotationSchedule).where(
         VideoRotationSchedule.ar_content_id == content_id
@@ -226,7 +259,11 @@ async def set_rotation_sequence(
             detail="video_sequence must be a non-empty array of video IDs",
         )
 
-    seq = [int(v) for v in seq if v is not None]
+    try:
+        seq = [int(v) for v in seq if v is not None]
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="video_sequence must contain integer IDs")
+    await validate_video_ids({"video_sequence": seq}, content_id, db)
 
     res = await db.execute(
         select(VideoRotationSchedule).where(

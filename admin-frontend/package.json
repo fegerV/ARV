@@ -11,7 +11,8 @@
     "build": "vue-tsc -b && vite build",
     "check": "vue-tsc -b",
     "test": "vitest run",
-    "smoke": "node scripts/browser-smoke.mjs"
+    "smoke": "node scripts/browser-smoke.mjs",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@lucide/vue": "^1.80.0",
@@ -21,6 +22,7 @@
     "vue-router": "^4.6.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^24.0.0",
     "@vitejs/plugin-vue": "^6.0.0",
     "typescript": "~5.9.0",

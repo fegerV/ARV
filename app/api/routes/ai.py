@@ -17,6 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.routes.auth import get_current_active_user
+from app.core.config import settings
 from app.core.database import get_db
 from app.models.ar_content import ARContent
 from app.models.user import User
@@ -115,10 +116,13 @@ async def start_ai_processing(
     current_user: User = Depends(get_current_active_user),
 ):
     """Start AI processing for an AR content item.
-    
-    Creates a new AI job in the database and queues it for processing.
-    Requires access to the AR content (company membership or super admin).
+
+    Disabled by default: no real provider is configured, so the placeholder
+    generator must not create jobs that pretend to do work.
     """
+    if not getattr(settings, "AI_PROVIDER_ENABLED", False):
+        raise HTTPException(status_code=503, detail="AI generation is not configured")
+
     ar_content = await db.get(ARContent, payload.ar_content_id)
     if not ar_content:
         raise HTTPException(status_code=404, detail="AR content not found")
@@ -126,7 +130,7 @@ async def start_ai_processing(
     # Authorization check
     if not getattr(current_user, 'is_super_admin', False):
         user_company_id = getattr(current_user, 'company_id', None)
-        if user_company_id is not None and ar_content.company_id != user_company_id:
+        if user_company_id is None or ar_content.company_id != user_company_id:
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     job_id = str(uuid.uuid4())
@@ -178,7 +182,7 @@ async def get_ai_job_status(
     # Authorization check
     if not getattr(current_user, 'is_super_admin', False):
         user_company_id = getattr(current_user, 'company_id', None)
-        if user_company_id is not None and ai_job.company_id != user_company_id:
+        if user_company_id is None or ai_job.company_id != user_company_id:
             raise HTTPException(status_code=403, detail="Access denied to this job")
 
     return AIJobStatus(

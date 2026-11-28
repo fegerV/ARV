@@ -6,6 +6,28 @@ from fastapi import HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 
 
+def test_python_jose_issued_token_still_verifies_under_pyjwt():
+    """Backward compatibility for tokens issued before the dependency swap.
+
+    The token below was generated with python-jose 3.5.0 using the committed
+    test SECRET_KEY; CI no longer installs python-jose.
+    """
+    from app.core.security import decode_token
+
+    token = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+        "eyJzdWIiOiJsZWdhY3lAdGVzdC5sb2NhbCIsInVzZXJfaWQiOjQyLCJyb2xlIjoiYWRtaW4iLCJleHAiOjQxMDI0NDQ4MDB9."
+        "7RchlDqjcPYE6qURFEU8EA5M2bELFF2k9eO5KqF8WLY"
+    )
+    payload = decode_token(token)
+    assert payload == {
+        "sub": "legacy@test.local",
+        "user_id": 42,
+        "role": "admin",
+        "exp": 4102444800,
+    }
+
+
 def test_extract_request_token_prefers_explicit_header_then_cookie():
     from app.api.routes.auth import _extract_request_token
 

@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     # the raw JSON body using SECRET_KEY. Off by default so current apps keep
     # working; enable only when every client sends X-ARV-Event-Signature.
     ANALYTICS_REQUIRE_SIGNED_EVENTS: bool = False
+    # No real AI provider is configured yet. Keep the schema/hooks, but do not
+    # run the placeholder "generation" loop until a provider is available.
+    AI_PROVIDER_ENABLED: bool = False
 
     @field_validator("ADMIN_V2_COMPANY_IDS")
     @classmethod

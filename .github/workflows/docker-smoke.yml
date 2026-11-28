@@ -1,0 +1,105 @@
+name: Docker (production build + container smoke)
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - "Dockerfile"
+      - "entrypoint.sh"
+      - "requirements.txt"
+      - "app/**"
+      - "admin-frontend/**"
+      - "alembic/**"
+      - ".github/workflows/docker-smoke.yml"
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "Dockerfile"
+      - "entrypoint.sh"
+      - "requirements.txt"
+      - "app/**"
+      - "admin-frontend/**"
+      - "alembic/**"
+      - ".github/workflows/docker-smoke.yml"
+  workflow_dispatch:
+
+jobs:
+  production-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: vertex_ar_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          load: true
+          tags: arv:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start container on a fresh PostgreSQL database
+        run: |
+          docker run -d --name arv-ci -p 8000:8000 --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_ci \
+            -e REDIS_URL=redis://host.docker.internal:6379/0 \
+            -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
+            -e ADMIN_DEFAULT_PASSWORD=admin123 \
+            -e ADMIN_V2_ENABLED=true \
+            -e ENVIRONMENT=testing \
+            arv:ci
+
+      - name: Wait for health and verify admin + viewer
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/api/health
+          curl -fsS http://127.0.0.1:8000/admin/login > /dev/null
+          curl -fsS http://127.0.0.1:8000/admin-v2 > /dev/null
+          docker exec arv-ci ffmpeg -version | head -1
+          docker exec arv-ci alembic current | tail -1
+
+      - name: Verify upgrade of an existing database copy
+        run: |
+          docker exec arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_ci > /tmp/arv-ci.dump
+          docker exec arv-ci createdb -U postgres -h host.docker.internal vertex_ar_upgrade
+          docker exec -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci.dump
+          docker run -d --name arv-ci-upgrade -p 8001:8000 --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_upgrade \
+            -e REDIS_URL=redis://host.docker.internal:6379/0 \
+            -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
+            -e ADMIN_DEFAULT_PASSWORD=admin123 \
+            -e ADMIN_V2_ENABLED=true \
+            -e ENVIRONMENT=testing \
+            arv:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker logs arv-ci || true

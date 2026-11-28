@@ -206,8 +206,17 @@ enabled in code by these documents.
       photo replacement; `time_of_day`/day filters executed by rotation.
 - [x] Yandex Disk streaming upload/download with retries, atomic rename and
       Content-Length verification; path traversal rejected.
-- [x] Durable media-processing queue: upload enqueues `media_jobs`, startup
-      recovery retries up to 3 times and refreshes previews/manifests.
+- [x] Durable media-processing queue: one handler for runtime + recovery,
+      atomic conditional claim with lease/heartbeat, DB-level dedupe, bounded
+      backoff, continuous worker with graceful shutdown, stuck-job recovery,
+      `yadisk://` support and cache invalidation after commit.
+- [x] JWT migrated from vulnerable python-jose/ecdsa to PyJWT + cryptography,
+      preserving HS256 tokens, cookies, CSRF, 2FA and blacklist.
+- [x] Configured IANA timezone drives playback/simulator/calendars; rotation
+      state uses optimistic CAS; dynamic rotation responses are never cached.
+- [x] Direct legacy handler calls enforce permissions; rotation writes validate
+      video ownership; AI generation disabled until a provider exists.
+- [x] Playwright critical journey and Docker production smoke added to CI.
 - [ ] Resumable/chunked HTTP uploads (deferred: a dropped connection still
       requires re-uploading; existing 100 MB limit and atomic writes remain).
 - [x] Browser smoke extended to the video library, calendar and playback

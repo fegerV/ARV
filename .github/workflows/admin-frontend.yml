@@ -69,3 +69,60 @@ jobs:
       # shipped admin bundle. The known Vitest advisories are development-only.
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=moderate
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: admin-frontend/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install backend dependencies
+        working-directory: ${{ github.workspace }}
+        run: pip install -r requirements.txt
+
+      - name: Install frontend and Playwright
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Migrate disposable SQLite database
+        working-directory: ${{ github.workspace }}
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///./test_vertex_ar.db
+          ADMIN_DEFAULT_PASSWORD: admin123
+          ENVIRONMENT: testing
+        run: alembic upgrade head
+
+      - name: Start disposable admin server
+        working-directory: ${{ github.workspace }}
+        run: |
+          python scripts/servers/run_admin_test_server.py > /tmp/arv-e2e-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/arv-e2e-server.log
+          exit 1
+
+      - name: Playwright critical journey
+        env:
+          ARV_QA_BASE_URL: http://127.0.0.1:8000
+          ARV_E2E_NO_SERVER: "true"
+        run: npm run e2e
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: admin-frontend/playwright-report/

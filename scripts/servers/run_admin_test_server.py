@@ -17,6 +17,7 @@ os.environ["ADMIN_EMAIL"] = "admin@vertexar.com"
 os.environ["ADMIN_DEFAULT_PASSWORD"] = "admin123"
 os.environ["DEBUG"] = "true"
 os.environ["ENVIRONMENT"] = "testing"
+os.environ["ADMIN_V2_ENABLED"] = "true"
 storage_root = Path("./storage/content").resolve()
 storage_root.mkdir(parents=True, exist_ok=True)
 os.environ["MEDIA_ROOT"] = str(storage_root)

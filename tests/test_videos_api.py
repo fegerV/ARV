@@ -98,11 +98,35 @@ async def test_regenerate_video_thumbnail_requires_existing_video():
 
 
 @pytest.mark.asyncio
-async def test_regenerate_video_thumbnail_queues_background_task():
+async def test_regenerate_video_thumbnail_enqueues_durable_job(monkeypatch):
+    from contextlib import asynccontextmanager
+
     from app.api.routes import videos
 
     video = SimpleNamespace(id=10, video_path="/storage/videos/clip.mp4", status=None, ar_content_id=10)
-    db = _FakeDb(get_map={(videos.Video, 10): video})
+
+    @asynccontextmanager
+    async def _noop():
+        yield
+
+    class _QueueDb(_FakeDb):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.added = []
+
+        def begin_nested(self):
+            return _noop()
+
+        async def flush(self):
+            pass
+
+        def add(self, obj):
+            self.added.append(obj)
+
+    db = _QueueDb(
+        get_map={(videos.Video, 10): video},
+        execute_results=[SimpleNamespace(scalar_one_or_none=lambda: None)],
+    )
     background_tasks = BackgroundTasks()
 
     result = await videos.regenerate_video_thumbnail(
@@ -115,8 +139,10 @@ async def test_regenerate_video_thumbnail_queues_background_task():
 
     assert result == {"status": "processing", "video_id": 10}
     assert video.status == videos.VideoStatus.PROCESSING
-    assert db.commit_calls == 1
-    assert len(background_tasks.tasks) == 1
+    assert len(db.added) == 1
+    assert db.added[0].video_id == 10
+    assert db.added[0].status == "pending"
+    assert len(background_tasks.tasks) == 0
 
 
 @pytest.mark.asyncio

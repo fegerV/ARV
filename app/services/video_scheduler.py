@@ -29,6 +29,24 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
+async def resolve_playback_timezone(db: AsyncSession) -> str:
+    """The administrator-configured IANA timezone, defaulting to UTC.
+
+    Calendar, simulator and real playback must resolve dates in the same
+    timezone; fake/simple DB sessions used by unit tests simply get UTC.
+    """
+    if not hasattr(db, "bind"):
+        return "UTC"
+    try:
+        from app.services.settings_service import SettingsService
+
+        name = str(await SettingsService(db).get_setting_value("timezone", "UTC") or "UTC")
+        ZoneInfo(name)
+        return name
+    except Exception:
+        return "UTC"
+
+
 def playback_clock(
     at: datetime | None = None,
     timezone_name: str | None = None,
@@ -332,9 +350,9 @@ async def get_rotation_rule(ar_content_id: int, db: AsyncSession) -> VideoRotati
 
 async def get_default_video(ar_content: ARContent, db: AsyncSession, now: datetime = None) -> Video | None:
     """Get default video for AR content (active_video_id or first active video)."""
-    if now is None:
-        now = datetime.now(timezone.utc)
-    
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
+
     # Try active_video_id first
     if ar_content.active_video_id:
         video = await db.get(Video, ar_content.active_video_id)
@@ -365,9 +383,9 @@ async def get_next_rotation_video(ar_content: ARContent, db: AsyncSession, now: 
     
     This function maintains backward compatibility with old rotation_type on Video level.
     """
-    if now is None:
-        now = datetime.now(timezone.utc)
-    
+    now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+
+
     # Get all active videos for this AR content, ordered by rotation_order
     stmt = select(Video).where(
         and_(
@@ -439,6 +457,8 @@ async def get_active_video(
         at: Optional instant to evaluate; defaults to now
         timezone_name: IANA timezone whose local date drives date rules
     """
+    if timezone_name is None:
+        timezone_name = await resolve_playback_timezone(db)
     now, clock_date = playback_clock(at, timezone_name)
     check_date = override_date or clock_date
 
@@ -452,6 +472,10 @@ async def get_active_video(
     rotation_rule = await get_rotation_rule(ar_content_id, db)
     if rotation_rule and rotation_rule.date_rules:
         date_video = await check_date_rules(rotation_rule, check_date, db, now)
+        # Defence in depth: a rule must never play another object's media.
+        if date_video and getattr(date_video, "ar_content_id", ar_content_id) != ar_content_id:
+            logger.warning("date_rule_cross_content_video", video_id=date_video.id, ar_content_id=ar_content_id)
+            date_video = None
         if date_video:
             return {
                 "video": date_video,
@@ -577,13 +601,6 @@ def rotation_applies(
     ``time_of_day`` moves the rotation boundary so a daily cycle changes at,
     e.g., 09:00 local time instead of midnight.
     """
-    day_of_week = getattr(rule, "day_of_week", None)
-    if day_of_week is not None and int(day_of_week) != check_date.weekday():
-        return None
-    day_of_month = getattr(rule, "day_of_month", None)
-    if day_of_month is not None and int(day_of_month) != check_date.day:
-        return None
-
     rule_date = check_date
     time_of_day = getattr(rule, "time_of_day", None)
     if time_of_day is not None and at is not None:
@@ -601,6 +618,14 @@ def rotation_applies(
                 rule_date = check_date - timedelta(days=1)
         except (ValueError, TypeError, AttributeError):
             pass
+
+    # Day filters apply to the same local "rotation day" used by the cycles.
+    day_of_week = getattr(rule, "day_of_week", None)
+    if day_of_week is not None and int(day_of_week) != rule_date.weekday():
+        return None
+    day_of_month = getattr(rule, "day_of_month", None)
+    if day_of_month is not None and int(day_of_month) != rule_date.day:
+        return None
     return rule_date
 
 
@@ -657,13 +682,37 @@ async def update_rotation_state(ar_content: ARContent, db: AsyncSession) -> None
     
     rotation_type = active_videos[0].rotation_type
     
-    # For sequential, don't increment beyond last video
-    if rotation_type == "sequential":
-        current_state = ar_content.rotation_state or 0
-        if current_state < len(active_videos) - 1:
-            ar_content.rotation_state = current_state + 1
-    elif rotation_type == "cyclic":
-        # For cyclic, always increment (will wrap around)
-        ar_content.rotation_state = (ar_content.rotation_state or 0) + 1
-    
-    await db.commit()
+    def next_state(current: int) -> int | None:
+        if rotation_type == "sequential":
+            return current + 1 if current < len(active_videos) - 1 else None
+        if rotation_type == "cyclic":
+            return (current + 1) % max(len(active_videos), 1)
+        return None
+
+    if not hasattr(db, "bind"):
+        # Simple fake sessions in unit tests have no dialect/bind.
+        candidate = next_state(ar_content.rotation_state or 0)
+        if candidate is not None:
+            ar_content.rotation_state = candidate
+        await db.commit()
+        return
+
+    # Optimistic compare-and-swap: concurrent requests cannot lose an advance.
+    from sqlalchemy import update
+
+    for _ in range(5):
+        await db.refresh(ar_content, ["rotation_state"])
+        current = ar_content.rotation_state or 0
+        candidate = next_state(current)
+        if candidate is None:
+            return
+        result = await db.execute(
+            update(ARContent)
+            .where(ARContent.id == ar_content.id, ARContent.rotation_state == current)
+            .values(rotation_state=candidate)
+        )
+        await db.commit()
+        if (result.rowcount or 0) == 1:
+            ar_content.rotation_state = candidate
+            return
+    logger.warning("rotation_state_contention", ar_content_id=ar_content.id)

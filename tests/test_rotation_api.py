@@ -5,6 +5,10 @@ import pytest
 from fastapi import HTTPException
 
 
+def _video_ids_result(ids):
+    return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: list(ids)))
+
+
 def test_sanitise_payload_coerces_frontend_values():
     from app.api.routes.rotation import _sanitise_payload
 
@@ -69,7 +73,10 @@ async def test_set_rotation_creates_schedule_with_sanitized_values():
     from app.api.routes import rotation
 
     ar_content = SimpleNamespace(id=41, company_id=1)
-    db = _FakeDb(get_map={(rotation.ARContent, 41): ar_content}, execute_results=[_FakeScalarOneOrNoneResult(None)])
+    db = _FakeDb(
+        get_map={(rotation.ARContent, 41): ar_content},
+        execute_results=[_video_ids_result([12, 5, 7]), _FakeScalarOneOrNoneResult(None)],
+    )
 
     result = await rotation.set_rotation(
         41,
@@ -166,7 +173,10 @@ async def test_set_rotation_sequence_creates_schedule_when_missing():
     from app.api.routes import rotation
 
     ar_content = SimpleNamespace(id=77, company_id=1)
-    db = _FakeDb(get_map={(rotation.ARContent, 77): ar_content}, execute_results=[_FakeScalarsResult([])])
+    db = _FakeDb(
+        get_map={(rotation.ARContent, 77): ar_content},
+        execute_results=[_video_ids_result([3, 4]), _FakeScalarsResult([])],
+    )
 
     result = await rotation.set_rotation_sequence(
         77,

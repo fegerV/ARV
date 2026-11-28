@@ -155,6 +155,18 @@ def ensure_authenticated_user(user) -> User:
     return user
 
 
+def ensure_permission(user, permission: str) -> User:
+    """Same permission check as ``require_permission`` for direct calls.
+
+    HTML handlers call API handlers as plain functions, bypassing FastAPI
+    dependencies. This closes that gap without changing the role map.
+    """
+    user = ensure_authenticated_user(user)
+    if not user_has_permission(user, permission):
+        raise HTTPException(status_code=403, detail=f"Permission required: {permission}")
+    return user
+
+
 async def _get_user_company_ids(db: AsyncSession, user: User) -> set[int] | None:
     """Get all company IDs the user has access to.
 

@@ -26,6 +26,10 @@ export default defineConfig({
       '/storage': 'http://127.0.0.1:8000',
     },
   },
+  test: {
+    // Playwright specs live in e2e/ and are run by `npm run e2e`, not Vitest.
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
+  },
   build: {
     outDir: '../static/admin-v2',
     emptyOutDir: true,

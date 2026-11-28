@@ -21,7 +21,7 @@ from app.models.ar_view_session import ARViewSession
 from app.models.analytics_event import AnalyticsEvent
 from app.models.company import Company
 from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, ViewerManifestVideo
-from app.services.manifest_cache import get_manifest, set_manifest
+from app.services.manifest_cache import get_manifest, set_manifest, invalidate_manifest
 from app.services.video_scheduler import get_active_video, update_rotation_state
 from app.utils.ar_content import build_public_url
 from app.core.storage_providers import get_provider_for_company
@@ -679,6 +679,9 @@ async def _build_manifest(
 
     if source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic"):
         await update_rotation_state(ar_content, db)
+        # The cached manifest still holds the pre-advance video; drop it so the
+        # next request cannot replay a stale history step.
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
 
     # ── Resolve Yandex Disk yadisk:// references (in parallel) ──────
     # IMPORTANT: use local variables instead of mutating ORM fields.
@@ -772,7 +775,11 @@ async def _build_manifest(
     payload = response.model_dump(mode="json")
 
     # ── Cache in Redis ──────────────────────────────────────────────
-    await _set_cached_manifest(unique_id, payload)
+    # A rotation advance changes the next response. Caching this one would
+    # replay the old step and make sequential/cyclic rotation stall.
+    rotates = source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic")
+    if not rotates:
+        await _set_cached_manifest(unique_id, payload)
 
     logger.info(
         "viewer_manifest_served",

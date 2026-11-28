@@ -114,7 +114,8 @@ curl -H "Authorization: Bearer <your-token>" \
 
 ### Python
 
-- `python-jose[cryptography]`: Для работы с JWT токенами
+- `PyJWT>=2.15.1`: HS256 JWT (совместим с токенами, выпущенными python-jose)
+- `cryptography`: Fernet/PBKDF2 для шифрования чувствительных значений
 - `passlib`: Для хеширования паролей (pbkdf2_sha256)
 
 ### Конфигурация

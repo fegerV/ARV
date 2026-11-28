@@ -1,14 +1,21 @@
 """Unit checks for the durable media-processing queue."""
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
 
+@asynccontextmanager
+async def _noop():
+    yield
+
+
 class _Result:
-    def __init__(self, many=None, one=None):
+    def __init__(self, many=None, one=None, rowcount=0):
         self._many = list(many or [])
         self._one = one
+        self.rowcount = rowcount
 
     def scalar_one_or_none(self):
         return self._one
@@ -40,6 +47,9 @@ class _Db:
     def add(self, obj):
         self.added.append(obj)
 
+    def begin_nested(self):
+        return _noop()
+
     async def flush(self):
         self.flushes += 1
 
@@ -65,29 +75,51 @@ async def test_enqueue_thumbnail_deduplicates_live_jobs():
 
 
 @pytest.mark.asyncio
-async def test_process_pending_marks_done_and_retries_failed_jobs(monkeypatch):
+async def test_process_pending_uses_atomic_claim_and_common_handler(monkeypatch, tmp_path):
     from app.services import media_queue
 
-    job = SimpleNamespace(id=9, video_id=3, ar_content_id=None, status="pending", attempts=0, last_error=None)
-    video = SimpleNamespace(id=3, video_path="/storage/video.mp4", preview_url=None)
-    db = _Db([_Result(many=[job])], get_map={3: video})
+    source = tmp_path / "video.mp4"
+    source.write_bytes(b"fake video")
 
-    async def fake_thumbnail(**kwargs):
-        return {"status": "ready", "thumbnail_url": "/storage/preview.webp"}
+    job = SimpleNamespace(
+        id=9, video_id=3, ar_content_id=None, status="processing", attempts=1,
+        max_attempts=3, last_error=None, available_at=None, lease_until=None,
+        worker_id=None,
+    )
+    video = SimpleNamespace(id=3, video_path=str(source), preview_url=None, thumbnail_path=None, status=None)
+    db = _Db(
+        [_Result(many=[9]), _Result(rowcount=1), _Result(many=[])],
+        get_map={9: job, 3: video},
+    )
+
+    async def fake_thumbnail(*args, **kwargs):
+        return {
+            "status": "ready",
+            "thumbnail_url": "/storage/preview.webp",
+            "thumbnail_path": "/storage/preview_thumb.webp",
+        }
 
     monkeypatch.setattr(media_queue.thumbnail_service, "generate_video_thumbnail", fake_thumbnail)
 
-    assert await media_queue.process_pending(db) == 1
+    assert await media_queue.process_pending(db, "worker-1") == 1
     assert job.status == "done"
     assert job.attempts == 1
     assert video.preview_url == "/storage/preview.webp"
-    assert db.commits == 2  # claim + completion
+    assert video.thumbnail_path == "/storage/preview_thumb.webp"
 
-    failing = SimpleNamespace(id=10, video_id=4, ar_content_id=None, status="failed", attempts=1, last_error=None)
-    bad_video = SimpleNamespace(id=4, video_path=None, preview_url=None)
-    db = _Db([_Result(many=[failing])], get_map={4: bad_video})
 
-    assert await media_queue.process_pending(db) == 1
-    assert failing.status == "failed"
-    assert failing.attempts == 2
-    assert "missing" in failing.last_error
+@pytest.mark.asyncio
+async def test_missing_video_is_terminal_not_a_broken_video(monkeypatch):
+    from app.services import media_queue
+
+    job = SimpleNamespace(
+        id=11, video_id=99, ar_content_id=None, status="processing", attempts=1,
+        max_attempts=3, last_error=None, available_at=None, lease_until=None,
+        worker_id="worker-1", completed_at=None,
+    )
+    db = _Db([], get_map={11: job})
+
+    assert await media_queue.process_job(db, 11, "worker-1") is False
+    assert job.status == "dead"
+    assert "deleted" in job.last_error
+    assert job.completed_at is not None

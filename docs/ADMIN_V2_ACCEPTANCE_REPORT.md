@@ -1,4 +1,4 @@
-# Admin v2 — report of fixes and readiness (2026-11-27)
+# Admin v2 — report of fixes and readiness (2026-11-28)
 
 ## Scope
 
@@ -6,7 +6,50 @@ Completion pass over the existing Admin v2 workspace. The legacy `/admin`
 panel and all server-rendered templates are unchanged and remain the rollback
 path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
 
-## What was fixed
+## Final stabilization pass (2026-11-28)
+
+Actual local results at the end of this pass:
+
+- Backend suite: **621 passed, 5 skipped** (pytest, committed `.env.test`).
+- Vue: `npm run check` ✅, `npm test` 5/5 ✅, `npm run build` ✅.
+- Alembic from an empty database → single head
+  `20261128_1300_extend_media_jobs` ✅.
+- Clean-clone build was verified earlier in the cycle; CDP smoke was green.
+- `pip-audit -r requirements.txt --strict` **could not run locally**: pip cannot
+  build the pinned NumPy metadata on Python 3.14. CI uses Python 3.11. The
+  vulnerable `python-jose`/`ecdsa` pins were removed regardless, so the two
+  reported advisories (PYSEC-2026-4298, PYSEC-2026-1325) no longer apply.
+- `npm audit --omit=dev` could not reach the registry from this machine; the
+  CI job remains enabled and ungated changes were not made.
+
+Changes:
+
+1. **JWT**: HS256 tokens now issued/verified with `PyJWT>=2.15.1`;
+   `python-jose` and transitive `ecdsa` removed, `cryptography` pinned
+   directly. A fixed python-jose-issued token is used as a regression fixture
+   to prove already-issued tokens still verify. Cookie/CSRF/2FA/blacklist and
+   expiry behaviour are unchanged.
+2. **Creation**: `video_record.id` is assigned by `flush()` before the
+   `MediaJob` is enqueued; the bug that broke the create endpoint is fixed and
+   covered by a real HTTP upload test (DB + QR + manifest + queue).
+3. **Media queue**: one canonical job handler for runtime and recovery;
+   conditional-update atomic claim with lease/heartbeat, DB-level dedupe
+   (partial unique index), bounded backoff to terminal `dead`, continuous
+   worker with graceful shutdown, stuck `processing` recovery, `yadisk://`
+   download before ffmpeg, correct `Video.status`/`thumbnail_path`, cache
+   invalidation **after** commit, and no duplicate `BackgroundTasks`.
+4. **Playback**: configured IANA timezone drives resolver, simulator and both
+   calendars; day filters and `time_of_day` share one rotation-day boundary;
+   rotation state advances with optimistic compare-and-swap; dynamic rotation
+   responses are never cached and rotation advances invalidate the manifest;
+   `If-None-Match` never yields 304 on `/manifest` (documented).
+5. **Security**: permission checks now run in handler bodies for direct legacy
+   calls; rotation writes reject foreign/unknown video IDs; AI generation is
+   disabled by default (`AI_PROVIDER_ENABLED=false`) with fail-closed tenant
+   checks; internal exception texts no longer reach API clients.
+6. **CI**: Playwright critical-journey job added to Admin v2 CI; new Docker
+   production build + container smoke workflow (Postgres, Redis, FFmpeg,
+   fresh migrations and upgrade of a database copy).
 
 ### Technical baseline
 - Confirmed `.gitignore` no longer excludes `admin-frontend/src/lib/`; all four
@@ -102,12 +145,14 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
    successfully inside Docker (`npm ci` + `npm run build`); the Python stage
    failed before any application code was copied. Re-run `docker build` on a
    current daemon. PostgreSQL 15 schema creation was verified separately with
-   the repository's Alembic chain.
+   the repository's Alembic chain. A modern-runner Docker CI job
+   (`.github/workflows/docker-smoke.yml`) now builds the production image and
+   runs it with PostgreSQL, Redis and FFmpeg, including an upgrade copy test.
 2. **Resumable/chunked uploads** are not implemented: a dropped HTTP connection
-   still requires re-uploading the file. A durable media-processing queue *is*
-   implemented: `media_jobs` rows are created on upload and drained on startup,
-   with up to 3 attempts and manifest invalidation on success, so a crash
-   between upload and thumbnail generation no longer loses the preview.
+   still requires re-uploading the file. The durable queue now uses atomic
+   claims, leases, DB-level dedupe, bounded retries, continuous processing and
+   recovery of stuck `processing` jobs, so an interruption after the upload
+   never loses the preview.
 3. **Manifest cache freshness**: a weak `ETag` and `Cache-Control: max-age=30`
    were added and match the Redis TTL, but the current Android client does not
    send `If-None-Match` yet and keeps its 1-day disk cache. An already-opened
@@ -127,8 +172,10 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
    but opt-in (`ANALYTICS_REQUIRE_SIGNED_EVENTS=false`) until the V-Portal
    update sends `X-ARV-Event-Signature`. The public manifest no longer leaks
    exception internals in 500 responses.
-8. Playwright (as a separate release gate) has not been executed. The CDP smoke
-   passes end-to-end against a disposable SQLite database: 12 page snapshots,
+8. Playwright was added to Admin v2 CI (critical journey: login → create →
+   QR PNG/SVG → manifest → new story → simulator → old QR/UUID unchanged), but
+   the job has not been observed green on GitHub yet. The CDP smoke passes
+   end-to-end against a disposable SQLite database: 12 page snapshots,
    palette/modal interactions, analytics checks, the full AR-detail journey
    (including the playback simulator), offline/startup/401/403/422 paths and
    mobile-overflow assertions. Screenshots are written to

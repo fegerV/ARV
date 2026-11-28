@@ -1,7 +1,8 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
 from enum import Enum
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class SettingCategory(str, Enum):
     GENERAL = "general"
@@ -52,7 +53,18 @@ class GeneralSettings(BaseModel):
     timezone: str = "UTC"
     language: str = "en"
     default_subscription_years: int = 1
-    
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_iana_timezone(cls, value: str) -> str:
+        """Playback, calendar and simulator must share a valid IANA zone."""
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, TypeError):
+            raise ValueError("timezone must be a valid IANA timezone name")
+        return value
+
+
 class SecuritySettings(BaseModel):
     password_min_length: int = 8
     session_timeout: int = 60

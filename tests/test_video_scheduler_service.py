@@ -187,8 +187,13 @@ def test_rotation_applies_honours_day_filters_and_time_of_day():
 
     assert video_scheduler.rotation_applies(rule, weekday, at, "UTC") == weekday
 
+    # Before the 09:00 boundary the rotation day is Sunday; day filters are
+    # evaluated against that shifted day, so a Monday-only rule does not apply.
     early = datetime(2026, 3, 30, 8, 0, tzinfo=timezone.utc)
-    assert video_scheduler.rotation_applies(rule, weekday, early, "UTC") == weekday - timedelta(days=1)
+    assert video_scheduler.rotation_applies(rule, weekday, early, "UTC") is None
+
+    sunday_rule = SimpleNamespace(day_of_week=6, day_of_month=None, time_of_day="09:00:00")
+    assert video_scheduler.rotation_applies(sunday_rule, weekday, early, "UTC") == weekday - timedelta(days=1)
 
     wrong_day = SimpleNamespace(day_of_week=2, day_of_month=None, time_of_day=None)
     assert video_scheduler.rotation_applies(wrong_day, weekday, at, "UTC") is None
@@ -318,7 +323,8 @@ async def test_update_rotation_state_handles_no_videos_sequential_and_cyclic():
     assert no_videos_db.commit_calls == 0
     assert ar_content_sequential.rotation_state == 1
     assert sequential_db.commit_calls == 1
-    assert ar_content_cyclic.rotation_state == 3
+    # Cyclic rotation wraps modulo the number of active videos.
+    assert ar_content_cyclic.rotation_state == 1
     assert cyclic_db.commit_calls == 1
 
 

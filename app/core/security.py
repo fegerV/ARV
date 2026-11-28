@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, UTC
 from typing import Optional
 
 import structlog
-from jose import JWTError, jwt
+import jwt
+from jwt.exceptions import PyJWTError
 from passlib.context import CryptContext
 from passlib.exc import UnknownHashError
 
@@ -85,16 +86,17 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None, role
     else:
         expire = datetime.now(UTC) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     
-    to_encode.update({"exp": expire})
+    # PyJWT needs a numeric exp; python-jose used to coerce the datetime.
+    # The numeric epoch value is identical, so existing tokens stay valid.
+    to_encode.update({"exp": int(expire.timestamp())})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
     return encoded_jwt
 
 def decode_token(token: str) -> dict | None:
-    """Decode JWT token"""
+    """Decode JWT token (HS256 tokens issued by python-jose remain valid)."""
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        return payload
-    except JWTError:
+        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except PyJWTError:
         return None
 
 
