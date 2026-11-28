@@ -169,7 +169,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     except Exception as exc:
         logger.error("scheduler_startup_failed", error=str(exc))
 
+    # Recover media jobs left pending by a previous process/crash.
+    media_recovery = None
+    try:
+        from app.services.media_queue import recover_pending_media_jobs
+
+        media_recovery = asyncio.create_task(recover_pending_media_jobs())
+    except Exception as exc:
+        logger.error("media_recovery_start_failed", error=str(exc))
+
     yield
+
+    if media_recovery is not None and not media_recovery.done():
+        media_recovery.cancel()
 
     # Shutdown
     try:

@@ -69,6 +69,9 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
   check; traversal segments are rejected in both local and Yandex Disk paths.
 - Fail-closed tenant checks for orphan videos, the by-UUID content endpoint,
   notification mark-read and public marker/image expiry/status.
+- Durable `media_jobs` queue: upload handlers enqueue a thumbnail job; startup
+  recovery drains pending/failed jobs with retry limits, updates the Video row
+  and invalidates the manifest. Covered by unit tests and a new migration.
 
 ### Analytics (item 8)
 - Added `ar_analytics_events` with distinct stages (`qr_open`,
@@ -100,9 +103,11 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
    failed before any application code was copied. Re-run `docker build` on a
    current daemon. PostgreSQL 15 schema creation was verified separately with
    the repository's Alembic chain.
-2. **Resumable/chunked uploads and a durable media-processing queue** are not
-   implemented. The existing 100 MB limit, partial-file cleanup, retries and
-   restic backups remain. Deferred deliberately for a single-admin workflow.
+2. **Resumable/chunked uploads** are not implemented: a dropped HTTP connection
+   still requires re-uploading the file. A durable media-processing queue *is*
+   implemented: `media_jobs` rows are created on upload and drained on startup,
+   with up to 3 attempts and manifest invalidation on success, so a crash
+   between upload and thumbnail generation no longer loses the preview.
 3. **Manifest cache freshness**: a weak `ETag` and `Cache-Control: max-age=30`
    were added and match the Redis TTL, but the current Android client does not
    send `If-None-Match` yet and keeps its 1-day disk cache. An already-opened

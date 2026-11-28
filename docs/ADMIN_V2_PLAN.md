@@ -206,8 +206,10 @@ enabled in code by these documents.
       photo replacement; `time_of_day`/day filters executed by rotation.
 - [x] Yandex Disk streaming upload/download with retries, atomic rename and
       Content-Length verification; path traversal rejected.
-- [ ] Resumable/chunked uploads and a durable processing queue (deferred by
-      scope: single-admin workflow, existing 100 MB limit and cleanup).
+- [x] Durable media-processing queue: upload enqueues `media_jobs`, startup
+      recovery retries up to 3 times and refreshes previews/manifests.
+- [ ] Resumable/chunked HTTP uploads (deferred: a dropped connection still
+      requires re-uploading; existing 100 MB limit and atomic writes remain).
 - [x] Browser smoke extended to the video library, calendar and playback
       simulator; full CDP run is green on a disposable database.
 - [x] Real-DB acceptance test for the critical cycle (same QR/UUID, new story

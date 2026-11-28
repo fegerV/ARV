@@ -15,6 +15,7 @@ from app.models.user import User
 from app.api.routes.auth import get_current_active_user
 from app.api.deps_authz import require_permission
 from app.services.manifest_cache import invalidate_manifest
+from app.services.media_queue import enqueue_thumbnail
 from app.schemas.video_schedule import (
     VideoScheduleCreate, VideoScheduleUpdate, VideoSchedule as VideoScheduleSchema,
     VideoSubscriptionUpdate, VideoRotationUpdate, VideoSetActiveResponse,
@@ -404,6 +405,9 @@ async def upload_videos(
 
         db.add(video)
         await db.flush()  # Get the video ID without committing
+        # Durable fallback: if the process dies before its BackgroundTask runs,
+        # startup recovery will still generate the preview.
+        await enqueue_thumbnail(db, video.id, content_uuid)
 
         try:
             filename = generate_video_filename(upload_file.filename, video.id)

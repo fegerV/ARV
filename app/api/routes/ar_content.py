@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 import time
 
 from app.services.manifest_cache import invalidate_manifest
+from app.services.media_queue import enqueue_thumbnail
 from app.services.thumbnail_service import thumbnail_service
 
 # marker_service — ленивый импорт (cv2/numpy), не грузить при старте приложения
@@ -736,6 +737,7 @@ async def _create_ar_content(
         )
         
         db.add(video_record)
+        await enqueue_thumbnail(db, video_record.id, ar_content.id)
         await db.commit()
         await db.refresh(video_record)
         
