@@ -1,5 +1,6 @@
 package ru.neuroimagen.arviewer.ui
 
+import androidx.annotation.StringRes
 import ru.neuroimagen.arviewer.R
 import ru.neuroimagen.arviewer.data.model.ContentUnavailableReason
 import ru.neuroimagen.arviewer.data.model.ViewerError
@@ -8,6 +9,36 @@ import ru.neuroimagen.arviewer.data.model.ViewerError
  * Maps [ViewerError] to string resource IDs for user-facing messages.
  */
 object ViewerErrorMessages {
+
+    /** A message built only from string resources — no exception/HTTP text. */
+    data class UserMessage(
+        @StringRes val resId: Int,
+        val formatArgs: List<Any> = emptyList(),
+    )
+
+    /**
+     * Single source of truth for user-facing error text.
+     *
+     * Never reads [ViewerError.Network.msg] or [ViewerError.Server.msg]: those
+     * fields are for redacted logs only and may contain URLs/tokens/IPs.
+     */
+    fun userMessage(error: ViewerError?): UserMessage = when (error) {
+        is ViewerError.Unavailable -> UserMessage(getReasonResId(error.reason))
+        is ViewerError.Network -> UserMessage(R.string.error_network_offline)
+        is ViewerError.Server -> when {
+            error.code >= 500 -> UserMessage(R.string.error_service_unavailable)
+            error.code == 400 -> UserMessage(R.string.error_invalid_unique_id)
+            else -> UserMessage(R.string.error_content_not_active)
+        }
+
+        is ViewerError.DeviceNotSupported -> UserMessage(R.string.error_device_not_supported)
+        is ViewerError.ArCoreInstallRequested -> UserMessage(R.string.error_arcore_install_requested)
+        is ViewerError.ArCoreUserDeclined -> UserMessage(R.string.error_arcore_user_declined)
+        is ViewerError.ArCoreSdkTooOld -> UserMessage(R.string.error_arcore_sdk_too_old)
+        is ViewerError.ArCoreSessionFailed -> UserMessage(R.string.error_arcore_session)
+        is ViewerError.CameraPermissionDenied -> UserMessage(R.string.error_camera_required)
+        null -> UserMessage(R.string.error_unknown)
+    }
 
     /**
      * Whether the error is retryable (user can tap "Retry").
@@ -21,19 +52,8 @@ object ViewerErrorMessages {
         else -> true
     }
 
-    fun getMessageResId(error: ViewerError): Int = when (error) {
-        is ViewerError.Unavailable -> getReasonResId(error.reason)
-        is ViewerError.Network -> R.string.error_network
-        is ViewerError.Server -> R.string.error_server
-
-        // Device-side errors
-        is ViewerError.DeviceNotSupported -> R.string.error_device_not_supported
-        is ViewerError.ArCoreInstallRequested -> R.string.error_arcore_install_requested
-        is ViewerError.ArCoreUserDeclined -> R.string.error_arcore_user_declined
-        is ViewerError.ArCoreSdkTooOld -> R.string.error_arcore_sdk_too_old
-        is ViewerError.ArCoreSessionFailed -> R.string.error_arcore_session
-        is ViewerError.CameraPermissionDenied -> R.string.error_camera_required
-    }
+    @Deprecated("Use userMessage(error) — it never formats technical values into UI text")
+    fun getMessageResId(error: ViewerError): Int = userMessage(error).resId
 
     fun getReasonResId(reason: ContentUnavailableReason): Int = when (reason) {
         ContentUnavailableReason.INVALID_UNIQUE_ID -> R.string.error_invalid_unique_id

@@ -624,7 +624,7 @@ class VPortalActivity : AppCompatActivity() {
                 runOnUiThread {
                     Toast.makeText(
                         this@VPortalActivity,
-                        getString(R.string.error_video_playback, error.errorCodeName),
+                        getString(R.string.error_video_playback),
                         Toast.LENGTH_LONG
                     ).show()
                 }

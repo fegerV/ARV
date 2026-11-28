@@ -14,6 +14,7 @@ import ru.neuroimagen.arviewer.data.model.ViewerError
 import ru.neuroimagen.arviewer.data.repository.ManifestLoader
 import ru.neuroimagen.arviewer.di.IoDispatcher
 import ru.neuroimagen.arviewer.util.CrashLogger
+import ru.neuroimagen.arviewer.util.LogRedactor
 import javax.inject.Inject
 
 /**
@@ -81,7 +82,7 @@ class MainViewModel @Inject constructor(
                     )
                 },
                 onFailure = { throwable ->
-                    crashLogger.log("loadManifest failed for id=$uniqueId")
+                    crashLogger.log("loadManifest failed for id=${LogRedactor.redactForLog(uniqueId)}")
                     crashLogger.recordException(throwable)
                     val viewerError = throwable as? ViewerError
                     val retryable = viewerError

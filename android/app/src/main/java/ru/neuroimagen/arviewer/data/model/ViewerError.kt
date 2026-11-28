@@ -11,9 +11,12 @@ package ru.neuroimagen.arviewer.data.model
 sealed class ViewerError(message: String? = null) : Exception(message) {
 
     // ── Server / API errors ─────────────────────────────────────────
-    data class Unavailable(val reason: ContentUnavailableReason) : ViewerError(reason.apiValue)
-    data class Network(val msg: String? = null) : ViewerError(msg)
-    data class Server(val code: Int, val msg: String? = null) : ViewerError("HTTP $code: $msg")
+    // Technical details stay on typed fields for logs only. Exception.message
+    // is intentionally generic: it can reach crash reports and must never
+    // carry URLs, tokens, IPs or raw HTTP/exception text.
+    data class Unavailable(val reason: ContentUnavailableReason) : ViewerError("Content unavailable")
+    data class Network(val msg: String? = null) : ViewerError("Network error")
+    data class Server(val code: Int, val msg: String? = null) : ViewerError("Server error")
 
     // ── Device-side errors ──────────────────────────────────────────
 

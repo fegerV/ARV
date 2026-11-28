@@ -10,7 +10,7 @@
     <string name="loading_content_short">Loading…</string>
     <string name="retry">Retry</string>
     <string name="error_invalid_unique_id">Invalid identifier</string>
-    <string name="error_invalid_link_format">Invalid link format.\nExpected: ar.neuroimagen.ru/view/ID</string>
+    <string name="error_invalid_link_format">Invalid AR code. Scan the QR code from the app or open a saved code.</string>
     <string name="error_qr_not_recognized">QR code does not contain an AR link</string>
     <string name="error_not_found">Content not found</string>
     <string name="error_subscription_expired">Subscription expired</string>
@@ -19,14 +19,16 @@
     <string name="error_marker_still_generating">Marker is still being generated, try again later</string>
     <string name="error_no_playable_video">No playable video</string>
     <string name="error_network">Network error. Check your connection.</string>
-    <string name="error_network_hint">Open in your phone\'s browser: https://ar.neuroimagen.ru — if it doesn\'t load, the server is unreachable (different Wi‑Fi, no internet, or server is down).</string>
-    <string name="error_server">Server error (%1$d)</string>
+    <string name="error_network_offline">The service is currently unreachable. Check your internet connection or connect to another Wi-Fi network.</string>
+    <string name="error_service_unavailable">The service is temporarily unavailable. Please try again later.</string>
+    <string name="error_load_failed">Failed to load the story. Please try again.</string>
+    <string name="error_server">Server error</string>
     <string name="error_unknown">Unknown error</string>
     <string name="error_camera_required">Camera access is required for AR. Grant permission in app settings.</string>
     <string name="error_arcore_required">ARCore is required. Install it from the Play Store.</string>
     <string name="error_arcore_session">Failed to start AR session. Try restarting the app.</string>
     <string name="error_marker_quality">Marker image is not suitable for AR tracking.\n\nAutomatic recognition works best with photos containing sharp details and high contrast.\n\nTry uploading a different photo in your account.</string>
-    <string name="error_video_playback">Video playback error: %1$s</string>
+    <string name="error_video_playback">Video playback failed. Please try again.</string>
     <string name="error_microphone_required">Microphone access is required for recording with sound</string>
 
     <!-- Device compatibility errors -->

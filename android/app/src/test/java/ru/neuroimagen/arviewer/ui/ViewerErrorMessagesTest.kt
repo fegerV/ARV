@@ -24,16 +24,31 @@ class ViewerErrorMessagesTest {
     }
 
     @Test
-    fun `getMessageResId maps server and device errors`() {
-        assertEquals(R.string.error_network, ViewerErrorMessages.getMessageResId(ViewerError.Network("offline")))
-        assertEquals(R.string.error_server, ViewerErrorMessages.getMessageResId(ViewerError.Server(500, "boom")))
+    fun `userMessage never exposes technical details`() {
+        val secretUrl = "https://api.example.test/view?token=SECRET&email=a@b.c"
+        val network = ViewerErrorMessages.userMessage(ViewerError.Network(secretUrl))
+        assertEquals(R.string.error_network_offline, network.resId)
+        assertTrue(network.formatArgs.isEmpty())
+
+        val server = ViewerErrorMessages.userMessage(ViewerError.Server(500, "boom"))
+        assertEquals(R.string.error_service_unavailable, server.resId)
+        assertTrue(server.formatArgs.isEmpty())
+
         assertEquals(
-            R.string.error_camera_required,
-            ViewerErrorMessages.getMessageResId(ViewerError.CameraPermissionDenied)
+            R.string.error_invalid_unique_id,
+            ViewerErrorMessages.userMessage(ViewerError.Server(400, "bad id")).resId,
         )
         assertEquals(
-            R.string.error_arcore_user_declined,
-            ViewerErrorMessages.getMessageResId(ViewerError.ArCoreUserDeclined)
+            R.string.error_camera_required,
+            ViewerErrorMessages.userMessage(ViewerError.CameraPermissionDenied).resId,
+        )
+    }
+
+    @Test
+    fun `getMessageResId delegates to safe user message`() {
+        assertEquals(
+            ViewerErrorMessages.userMessage(ViewerError.Network("offline")).resId,
+            ViewerErrorMessages.getMessageResId(ViewerError.Network("offline")),
         )
     }
 

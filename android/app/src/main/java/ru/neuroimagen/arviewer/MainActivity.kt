@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.neuroimagen.arviewer.ar.ArSessionHelper
-import ru.neuroimagen.arviewer.data.model.ViewerError
 import ru.neuroimagen.arviewer.databinding.ActivityMainBinding
 import ru.neuroimagen.arviewer.databinding.DialogInfoOverlayBinding
 import ru.neuroimagen.arviewer.ui.MainViewModel
@@ -143,7 +142,11 @@ class MainActivity : AppCompatActivity() {
                         is MainViewModel.UiState.Input -> showMainPanel()
                         is MainViewModel.UiState.Loading -> showLoadingPanel()
                         is MainViewModel.UiState.Error -> {
-                            val message = buildErrorMessage(state.viewerError, state.throwable)
+                            val userMessage = ViewerErrorMessages.userMessage(state.viewerError)
+                            val message = getString(
+                                userMessage.resId,
+                                *userMessage.formatArgs.toTypedArray(),
+                            )
                             showErrorPanel(message, state.retryable)
                         }
                         is MainViewModel.UiState.NavigateToAr -> {
@@ -373,23 +376,6 @@ class MainActivity : AppCompatActivity() {
                 putExtra(VPortalActivity.EXTRA_UNIQUE_ID, uniqueId)
             },
         )
-    }
-
-    /**
-     * Build a human-readable error message from a [ViewerError] or generic throwable.
-     */
-    private fun buildErrorMessage(error: ViewerError?, throwable: Throwable): String {
-        return when (error) {
-            is ViewerError.Server -> getString(R.string.error_server, error.code)
-            is ViewerError.Network -> {
-                val base = getString(R.string.error_network)
-                val detail = if (!error.msg.isNullOrBlank()) "\n(${error.msg})" else ""
-                val hint = getString(R.string.error_network_hint)
-                "$base$detail\n\n$hint"
-            }
-            is ViewerError -> getString(ViewerErrorMessages.getMessageResId(error))
-            else -> getString(R.string.error_unknown)
-        }
     }
 
     // ── Panel switching ──────────────────────────────────────────────

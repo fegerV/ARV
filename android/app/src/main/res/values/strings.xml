@@ -103,7 +103,7 @@
     <string name="retry">Повторить</string>
     <string name="close">Закрыть</string>
     <string name="error_invalid_unique_id">Неверный идентификатор</string>
-    <string name="error_invalid_link_format">Неверный формат ссылки.\nОжидается: ar.neuroimagen.ru/view/ID</string>
+    <string name="error_invalid_link_format">Неверный формат AR-кода. Отсканируйте QR-код из приложения или откройте сохранённый код.</string>
     <string name="error_qr_not_recognized">QR-код не содержит AR-ссылку</string>
     <string name="error_not_found">Контент не найден</string>
     <string name="error_subscription_expired">Подписка истекла</string>
@@ -112,8 +112,11 @@
     <string name="error_marker_still_generating">Маркер ещё создаётся, попробуйте позже</string>
     <string name="error_no_playable_video">Нет доступного видео</string>
     <string name="error_network">Ошибка сети. Проверьте подключение.</string>
-    <string name="error_network_hint">Откройте в браузере телефона: https://ar.neuroimagen.ru — если не открывается, сервер недоступен (другой Wi‑Fi, нет интернета или сервер выключен).</string>
-    <string name="error_server">Ошибка сервера (%1$d)</string>
+    <!-- User-facing text never contains server URLs, IPs, ports or HTTP codes. -->
+    <string name="error_network_offline">Сейчас нет соединения с сервисом. Проверьте интернет или подключитесь к другой сети Wi-Fi.</string>
+    <string name="error_service_unavailable">Сервис временно недоступен. Попробуйте позже.</string>
+    <string name="error_load_failed">Не удалось загрузить историю. Попробуйте ещё раз.</string>
+    <string name="error_server">Ошибка сервера</string>
     <string name="error_unknown">Неизвестная ошибка</string>
     
     <!-- AR Errors -->
@@ -123,7 +126,7 @@
     <string name="error_arcore_required">Требуется ARCore. Установите из Play Маркета.</string>
     <string name="error_arcore_session">Не удалось запустить AR-сессию. Попробуйте перезапустить приложение.</string>
     <string name="error_marker_quality">Изображение маркера не подходит для AR-распознавания.\n\nАвтоматическое отслеживание работает лучше с фотографиями, содержащими чёткие детали и контрастные элементы.\n\nПопробуйте загрузить другое фото в личном кабинете.</string>
-    <string name="error_video_playback">Ошибка воспроизведения видео: %1$s</string>
+    <string name="error_video_playback">Ошибка воспроизведения видео. Попробуйте ещё раз.</string>
     <string name="error_microphone_required">Для записи со звуком нужен доступ к микрофону</string>
     
     <!-- Device Compatibility -->

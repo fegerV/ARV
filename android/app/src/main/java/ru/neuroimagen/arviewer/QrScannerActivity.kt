@@ -20,6 +20,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import ru.neuroimagen.arviewer.util.LogRedactor
 import com.google.mlkit.vision.common.InputImage
 import dagger.hilt.android.AndroidEntryPoint
 import ru.neuroimagen.arviewer.databinding.ActivityQrScannerBinding
@@ -192,10 +193,15 @@ class QrScannerActivity : AppCompatActivity() {
     }
 
     private fun showInvalidQrMessage(scannedContent: String) {
+        Log.d(TAG, "Unrecognized QR payload: ${LogRedactor.redactForLog(scannedContent)}")
         runOnUiThread {
             if (isFinishing || isDestroyed) return@runOnUiThread
-            val message = getString(R.string.error_qr_not_recognized) + "\n$scannedContent"
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            // Never show the raw QR payload: it may be a URL with tokens or PII.
+            Toast.makeText(
+                this,
+                getString(R.string.error_qr_not_recognized),
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 
