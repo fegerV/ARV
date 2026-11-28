@@ -114,8 +114,10 @@ path. No new product modules (CRM/ERP/billing/roles/AI) were introduced.
    and download now stream in 1 MB chunks with atomic rename and a
    Content-Length check. A content hash/Etag comparison is still not stored.
 6. Upload progress measures transferred bytes, not server-side transcoding
-   time (the 120 s XHR timeout bounds the worst case). Each selected video now
-   has its own local preview thumbnail.
+   time (the 120 s XHR timeout bounds the worst case). It is now aggregated
+   across all queued files with a "file X of Y" indicator, and each selected
+   video has its own local preview thumbnail. The legacy PATCH video endpoint
+   now updates the authoritative `Video` row as well as the legacy AR fields.
 7. Public analytics ingest is rate-limited; HMAC-SHA256 signing is implemented
    but opt-in (`ANALYTICS_REQUIRE_SIGNED_EVENTS=false`) until the V-Portal
    update sends `X-ARV-Event-Signature`. The public manifest no longer leaks

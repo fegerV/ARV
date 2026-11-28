@@ -1497,6 +1497,10 @@ async def update_ar_content_video(
     storage_path.mkdir(parents=True, exist_ok=True)
     provider = await get_provider_for_company(ar_content.company)
     
+    from app.utils.video_utils import validate_video_file
+
+    validate_video_file(video)
+
     # Save new video
     video_filename = f"video{Path(video.filename).suffix}"
     video_path = storage_path / video_filename
@@ -1518,13 +1522,19 @@ async def update_ar_content_video(
     else:
         video_url_val = build_public_url(video_path)
     
-    # Update database
+    # Update database. The legacy ar_content columns and the authoritative
+    # Video row must point at the same file, otherwise the manifest and the
+    # video library disagree after a replacement.
     ar_content.video_path = str(video_path)
     ar_content.video_url = video_url_val
-    # Update preview URL as well
-    if ar_content.active_video:
-        ar_content.active_video.preview_url = video_url_val
-    
+    active_video = ar_content.active_video
+    if active_video:
+        active_video.video_path = str(video_path)
+        active_video.video_url = video_url_val
+        active_video.filename = video_filename
+        active_video.preview_url = video_url_val
+        active_video.status = "ready"
+
     await db.commit()
     await invalidate_manifest(getattr(ar_content, "unique_id", None))
     await db.refresh(ar_content)

@@ -67,6 +67,13 @@ const editing = computed(() => Boolean(id.value))
 
 const saving = ref(false)
 const progress = ref(0)
+const uploadTotal = ref(0)
+const uploadDone = ref(0)
+const aggregateProgress = computed(() => {
+  if (!uploadTotal.value) return progress.value
+  const fraction = (uploadDone.value + progress.value / 100) / uploadTotal.value
+  return Math.min(100, Math.round(fraction * 100))
+})
 const error = ref('')
 const photo = ref<File | null>(null)
 const videos = ref<File[]>([])
@@ -269,6 +276,11 @@ async function submit() {
 
   saving.value = true
   progress.value = 0
+  uploadDone.value = 0
+  const extraVideos = Math.max(0, videos.value.length - 1)
+  uploadTotal.value = editing.value
+    ? (photo.value ? 1 : 0) + (videos.value.length ? 1 + (extraVideos ? 1 : 0) : 0)
+    : 1 + (extraVideos ? 1 : 0)
   try {
     if (editing.value && id.value) {
       const base = `/api/companies/${form.company_id}/projects/${form.project_id}/ar-content/${id.value}`
@@ -286,11 +298,15 @@ async function submit() {
         const data = new FormData()
         data.append('photo', photo.value)
         await upload(`${base}/photo`, 'PATCH', data, (value) => { progress.value = value })
+        uploadDone.value += 1
+        progress.value = 0
       }
       if (videos.value.length) {
         const first = new FormData()
         first.append('video', videos.value[0])
         await upload(`${base}/video`, 'PATCH', first, (value) => { progress.value = value })
+        uploadDone.value += 1
+        progress.value = 0
 
         const rest = videos.value.slice(1)
         if (rest.length) {
@@ -302,6 +318,8 @@ async function submit() {
             extra,
             (value) => { progress.value = value },
           )
+          uploadDone.value += 1
+          progress.value = 0
         }
       }
       saveLastContext()
@@ -323,6 +341,8 @@ async function submit() {
         data,
         (value) => { progress.value = value },
       )
+      uploadDone.value += 1
+      progress.value = 0
 
       const rest = videos.value.slice(1)
       if (rest.length) {
@@ -334,6 +354,8 @@ async function submit() {
           extra,
           (value) => { progress.value = value },
         )
+        uploadDone.value += 1
+        progress.value = 0
       }
 
       saveLastContext()
@@ -362,6 +384,8 @@ function startAnother() {
   photoAnalysis.value = null
   error.value = ''
   progress.value = 0
+  uploadTotal.value = 0
+  uploadDone.value = 0
 }
 </script>
 
@@ -536,8 +560,13 @@ function startAnother() {
             </div>
             <div v-if="error" class="alert alert-error">{{ error }}</div>
             <div v-if="saving" class="upload-progress">
-              <div class="progress"><span :style="{ width: `${progress}%` }" /></div>
-              <span><Upload :size="15" /> {{ progress < 100 ? `Загрузка ${progress}%` : 'Обработка на сервере…' }}</span>
+              <div class="progress"><span :style="{ width: `${aggregateProgress}%` }" /></div>
+              <span>
+                <Upload :size="15" />
+                {{ aggregateProgress < 100
+                  ? `Загрузка ${aggregateProgress}% · файл ${Math.min(uploadDone + 1, uploadTotal)} из ${uploadTotal}`
+                  : 'Обработка на сервере…' }}
+              </span>
             </div>
             <button class="button button-primary full-button" :disabled="saving" @click="submit">
               <Save :size="16" /> {{ saving ? 'Сохраняем…' : 'Сохранить материал' }}
