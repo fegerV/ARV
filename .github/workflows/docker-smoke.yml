@@ -58,48 +58,118 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Start container on a fresh PostgreSQL database
+      # ------------------------------------------------------------------
+      # 1) Fresh database: health, auth, Admin v2 bootstrap, Viewer Manifest.
+      # ------------------------------------------------------------------
+      - name: Fresh database deployment
         run: |
           docker run -d --name arv-ci -p 8000:8000 --add-host host.docker.internal:host-gateway \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_ci \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
             -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
-            -e ADMIN_DEFAULT_PASSWORD=admin123 \
-            -e ADMIN_V2_ENABLED=true \
-            -e ENVIRONMENT=testing \
-            arv:ci
-
-      - name: Wait for health and verify admin + viewer
-        run: |
+            -e ADMIN_DEFAULT_PASSWORD=admin123 -e ADMIN_V2_ENABLED=true -e ENVIRONMENT=testing \
+            -e PGPASSWORD=postgres arv:ci
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then break; fi
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/api/health
+          TOKEN=$(curl -fsS -X POST http://127.0.0.1:8000/api/auth/login \
+            -d username=admin@vertexar.com -d password=admin123 |
+            python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
+          echo "$TOKEN" > /tmp/arv-ci.token
+          curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/admin-v2/bootstrap |
+            python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["flags"]["admin_v2"] is True;print("bootstrap OK")'
           curl -fsS http://127.0.0.1:8000/admin/login > /dev/null
           curl -fsS http://127.0.0.1:8000/admin-v2 > /dev/null
+          COMPANY=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+            http://127.0.0.1:8000/api/admin-v2/options/companies |
+            python3 -c 'import json,sys;print(json.load(sys.stdin)["items"][0]["id"])')
+          PROJECT=$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            http://127.0.0.1:8000/api/projects \
+            -d "{\"company_id\":$COMPANY,\"name\":\"smoke\",\"status\":\"active\"}" |
+            python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -F duration_years=1 -F auto_enhance=false -F customer_name=smoke \
+            -F photo_file=@test_data/valid_test_image.png -F video_file=@test_data/test_video.mp4 \
+            "http://127.0.0.1:8000/api/companies/$COMPANY/projects/$PROJECT/ar-content" > /tmp/arv-ci-content.json
+          UUID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["public_link"].split("/")[-1])')
+          curl -fsS "http://127.0.0.1:8000/api/viewer/ar/$UUID/manifest" |
+            python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["manifest_version"] and d["video"]["id"]>0;print("manifest OK")'
           docker exec arv-ci ffmpeg -version | head -1
           docker exec arv-ci alembic current | tail -1
 
-      - name: Verify upgrade of an existing database copy
+      # ------------------------------------------------------------------
+      # 2) Backup + restore into a separate database.
+      # ------------------------------------------------------------------
+      - name: Backup and restore
         run: |
-          docker exec arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_ci > /tmp/arv-ci.dump
-          docker exec arv-ci createdb -U postgres -h host.docker.internal vertex_ar_upgrade
-          docker exec -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci.dump
+          docker exec -e PGPASSWORD=postgres arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_ci > /tmp/arv-ci.dump
+          docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_restore
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_restore < /tmp/arv-ci.dump
+          docker run -d --name arv-ci-restore -p 8002:8000 --add-host host.docker.internal:host-gateway \
+            -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_restore \
+            -e REDIS_URL=redis://host.docker.internal:6379/0 \
+            -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
+            -e ADMIN_DEFAULT_PASSWORD=admin123 -e ADMIN_V2_ENABLED=true -e ENVIRONMENT=testing \
+            -e PGPASSWORD=postgres arv:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8002/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+
+      # ------------------------------------------------------------------
+      # 3) Upgrade from a previous schema version.
+      # ------------------------------------------------------------------
+      - name: Upgrade previous schema
+        run: |
+          docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_old
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_old < /tmp/arv-ci.dump
+          docker exec -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_old \
+            arv-ci alembic downgrade 20260914_1400_backup_verification
+          docker exec -e PGPASSWORD=postgres arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_old > /tmp/arv-ci-old.dump
+          docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_upgrade
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci-old.dump
           docker run -d --name arv-ci-upgrade -p 8001:8000 --add-host host.docker.internal:host-gateway \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_upgrade \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
             -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
-            -e ADMIN_DEFAULT_PASSWORD=admin123 \
-            -e ADMIN_V2_ENABLED=true \
-            -e ENVIRONMENT=testing \
-            arv:ci
+            -e ADMIN_DEFAULT_PASSWORD=admin123 -e ADMIN_V2_ENABLED=true -e ENVIRONMENT=testing \
+            -e PGPASSWORD=postgres arv:ci
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then exit 0; fi
+            if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then break; fi
             sleep 1
           done
-          exit 1
+          docker exec arv-ci-upgrade alembic current | grep 20261128_1300_extend_media_jobs
+
+      # ------------------------------------------------------------------
+      # 4) AR object, QR, UUID, video and schedule preservation.
+      # ------------------------------------------------------------------
+      - name: Verify preserved data
+        run: |
+          TOKEN=$(cat /tmp/arv-ci.token)
+          CID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["id"])')
+          for PORT in 8002 8001; do
+            curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/ar-content/$CID" > /tmp/arv-detail.json
+            curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/api/ar-content/$CID/qr-code.svg" | grep -q '<svg'
+            UUID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-detail.json"))["unique_id"])')
+            curl -fsS "http://127.0.0.1:$PORT/api/viewer/ar/$UUID/manifest" | grep -q 'manifest_version'
+            curl -fsS -H "Authorization: Bearer $TOKEN" \
+              "http://127.0.0.1:$PORT/api/videos/ar-content/$CID/videos?include_schedules=true" > /tmp/arv-videos.json
+            python3 - <<'PY'
+          import json
+          src = json.load(open('/tmp/arv-ci-content.json'))
+          detail = json.load(open('/tmp/arv-detail.json'))
+          assert detail['unique_id'] == src['public_link'].split('/')[-1]
+          assert detail['public_link'] == src['public_link']
+          assert len(json.load(open('/tmp/arv-videos.json'))) >= 1
+          print('data preserved')
+          PY
+          done
 
       - name: Dump logs on failure
         if: failure()
-        run: docker logs arv-ci || true
+        run: |
+          docker logs arv-ci || true
+          docker logs arv-ci-restore || true
+          docker logs arv-ci-upgrade || true

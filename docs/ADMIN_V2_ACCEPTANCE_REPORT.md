@@ -51,6 +51,38 @@ Changes:
    production build + container smoke workflow (Postgres, Redis, FFmpeg,
    fresh migrations and upgrade of a database copy).
 
+## Release-fix pass (final)
+
+Actual local results:
+
+- Backend suite: **628 passed, 8 skipped** (3 PostgreSQL-only media-queue
+  integration tests skip locally without `TEST_DATABASE_URL`).
+- `npm run check` ✅, `npm test` 5/5 ✅, `npx playwright test --list` discovers
+  the critical journey ✅. Full Playwright and Docker jobs require GitHub
+  runners; **their green status has not been observed from this machine**.
+- The previously reported GitHub failures are addressed but NOT marked as
+  passing here:
+  - Playwright: `alembic upgrade head` and the test server now source the
+    committed `.env.test` (supplies `SECRET_KEY`); the QA project is seeded
+    explicitly; the journey now uploads photo and video through the Vue form
+    and reads the QR from the success screen.
+  - Docker smoke: `PGPASSWORD=postgres` is passed to `pg_dump`/`createdb`/
+    `pg_restore`; checks are split into fresh DB, backup+restore, schema
+    upgrade, and preservation of AR object/QR/UUID/video/schedule; login,
+    bootstrap and Viewer Manifest are verified beyond `/api/health`.
+- Startup seeding is now atomic and idempotent (`ON CONFLICT DO NOTHING` with
+  a PostgreSQL advisory lock), never overwrites an existing password, storage
+  path or company name; concurrent and idempotency tests added.
+- `media_queue` now refreshes a lease heartbeat during ffmpeg, verifies worker
+  ownership before any terminal write, refuses to write stale previews when
+  the video was deleted/replaced, reclaims exhausted leases as `dead`, makes
+  `force=True` idempotent, and rolls back/temp-cleans on errors.
+- `rotation_applies()` now always receives the normalized UTC instant, so the
+  ordinary Viewer Manifest honours `time_of_day` exactly like the simulator;
+  `/manifest` sends `Cache-Control: private, no-store`.
+- `PUT /api/rotation/{schedule_id}` applies the same video-ownership validation
+  as create/sequence endpoints.
+
 ### Technical baseline
 - Confirmed `.gitignore` no longer excludes `admin-frontend/src/lib/`; all four
   lib sources are tracked and every frontend import resolves.

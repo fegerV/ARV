@@ -98,22 +98,37 @@ jobs:
 
       - name: Migrate disposable SQLite database
         working-directory: ${{ github.workspace }}
-        env:
-          DATABASE_URL: sqlite+aiosqlite:///./test_vertex_ar.db
-          ADMIN_DEFAULT_PASSWORD: admin123
-          ENVIRONMENT: testing
-        run: alembic upgrade head
+        run: |
+          set -a
+          . ./.env.test
+          set +a
+          alembic upgrade head
 
       - name: Start disposable admin server
         working-directory: ${{ github.workspace }}
         run: |
-          python scripts/servers/run_admin_test_server.py > /tmp/arv-e2e-server.log 2>&1 &
+          set -a
+          . ./.env.test
+          set +a
+          nohup python scripts/servers/run_admin_test_server.py > /tmp/arv-e2e-server.log 2>&1 &
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then exit 0; fi
+            if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then break; fi
             sleep 1
           done
-          cat /tmp/arv-e2e-server.log
-          exit 1
+          curl -fsS http://127.0.0.1:8000/api/health
+
+      - name: Seed QA project for the default company
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -a
+          . ./.env.test
+          set +a
+          TOKEN=$(curl -fsS -X POST http://127.0.0.1:8000/api/auth/login \
+            -d username=admin@vertexar.com -d password=admin123 |
+            python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
+          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
+            -H 'Content-Type: application/json' http://127.0.0.1:8000/api/projects \
+            -d '{"company_id":1,"name":"E2E QA","status":"active"}'
 
       - name: Playwright critical journey
         env:

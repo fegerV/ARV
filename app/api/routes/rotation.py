@@ -195,6 +195,7 @@ async def update_rotation(
             raise HTTPException(status_code=403, detail="Access denied to this rotation schedule")
 
     clean = _sanitise_payload(payload)
+    await validate_video_ids(clean, sched.ar_content_id, db)
     for k, v in clean.items():
         if hasattr(sched, k):
             setattr(sched, k, v)

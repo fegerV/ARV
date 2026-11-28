@@ -36,20 +36,41 @@ test('administrator cycle: login → create → QR → manifest → new story �
   const company = (await companies.json()).items[0]
   const projectList = await page.request.get(`/api/admin-v2/options/projects?company_id=${company.id}`)
   const project = (await projectList.json()).items[0]
+  expect(project, 'seeded QA project is required').toBeTruthy()
 
-  const photo = await readFile(path.join(repoRoot, 'test_data', 'valid_test_image.png'))
-  const firstVideo = await readFile(path.join(repoRoot, 'test_data', 'test_video.mp4'))
-  const created = await apiPost(page, `/api/companies/${company.id}/projects/${project.id}/ar-content`, {
-    multipart: {
-      duration_years: '1',
-      auto_enhance: 'false',
-      customer_name: 'Playwright QA',
-      photo_file: { name: 'marker.png', mimeType: 'image/png', buffer: photo },
-      video_file: { name: 'story.mp4', mimeType: 'video/mp4', buffer: firstVideo },
-    },
-  })
-  expect(created.ok(), await created.text()).toBeTruthy()
-  const content = await created.json()
+  const photoPath = path.join(repoRoot, 'test_data', 'valid_test_image.png')
+  const videoPath = path.join(repoRoot, 'test_data', 'test_video.mp4')
+  const firstVideo = await readFile(videoPath)
+
+  // Real UI upload through the Vue creation form (drag/drop zones use the same
+  // hidden file inputs, so setInputFiles exercises the production handlers).
+  await page.getByRole('link', { name: 'Создать материал' }).first().click()
+  await expect(page).toHaveURL(/\/admin-v2\/content\/new/)
+  await page.locator('.form-group:has(> span:text-is("Компания *")) select.field').selectOption(String(company.id))
+  const projectSelect = page.locator('.form-group:has(> span:text-is("Проект *")) select.field')
+  await expect(projectSelect.locator(`option[value="${project.id}"]`)).toHaveCount(1)
+  await projectSelect.selectOption(String(project.id))
+
+  await page.locator('input[type="file"][accept="image/jpeg,image/png"]').setInputFiles(photoPath)
+  await expect(page.locator('.upload-zone').first().locator('strong')).toContainText('valid_test_image.png')
+  await page.locator('input[type="file"][accept="video/mp4,video/webm,video/quicktime"][multiple]').setInputFiles(videoPath)
+  await expect(page.locator('.media-check strong')).toContainText('test_video.mp4')
+  await expect(page.locator('.text-error')).toHaveCount(0)
+
+  await page.locator('input[placeholder="Необязательно"]').fill('Playwright QA')
+  await page.locator('input[type="number"].field').fill('1')
+  await page.locator('input.switch').uncheck()
+  await page.getByRole('button', { name: 'Сохранить материал' }).click()
+
+  await expect(page.locator('.creation-success h2')).toContainText('Материал создан')
+  const qrSrc = await page.locator('.creation-success img').getAttribute('src')
+  expect(qrSrc).toMatch(/\/api\/ar-content\/\d+\/qr-code\.svg/)
+  const contentId = Number(qrSrc!.match(/\/api\/ar-content\/(\d+)\//)![1])
+  await expect(page.locator('.creation-success a.button-primary')).toHaveAttribute('download', '')
+
+  const detail = await page.request.get(`/api/ar-content/${contentId}`)
+  expect(detail.ok(), await detail.text()).toBeTruthy()
+  const content = await detail.json()
   expect(content.qr_code_url).toBeTruthy()
 
   const uniqueId = String(content.public_link).split('/').pop()
@@ -59,7 +80,7 @@ test('administrator cycle: login → create → QR → manifest → new story �
   expect(firstManifest.manifest_version).toBe('1')
   expect(firstManifest.video.id).toBeGreaterThan(0)
 
-  const qrSvg = await page.request.get(`/api/ar-content/${content.id}/qr-code.svg`)
+  const qrSvg = await page.request.get(`/api/ar-content/${contentId}/qr-code.svg`)
   expect(qrSvg.ok()).toBeTruthy()
   expect(await qrSvg.text()).toContain('<svg')
   const qrPng = await page.request.get(content.qr_code_url)
@@ -96,9 +117,9 @@ test('administrator cycle: login → create → QR → manifest → new story �
   expect((await simulation.json()).video_id).toBe(newVideo.id)
 
   // The QR/UUID/public link are immutable across all edits.
-  const detail = await page.request.get(`/api/ar-content/${content.id}`)
-  expect(detail.ok()).toBeTruthy()
-  const after = await detail.json()
+  const finalDetail = await page.request.get(`/api/ar-content/${content.id}`)
+  expect(finalDetail.ok()).toBeTruthy()
+  const after = await finalDetail.json()
   expect(after.unique_id).toBe(uniqueId)
   expect(after.public_link).toBe(content.public_link)
 })

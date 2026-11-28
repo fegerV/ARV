@@ -159,7 +159,8 @@ def _manifest_headers(payload: dict, cache_state: str) -> dict[str, str]:
         "ETag": _manifest_etag(payload),
         # Match the server-side TTL so clients do not hold a decision longer
         # than the admin cache does.
-        "Cache-Control": "private, max-age=30",
+        # Dynamic history switching must not be replayed by an HTTP cache.
+        "Cache-Control": "private, no-store",
     }
 
 

@@ -35,7 +35,7 @@ def test_manifest_etag_tracks_only_playback_relevant_fields():
     headers = _manifest_headers(payload, "MISS")
     assert headers["X-Manifest-Version"] == "1"
     assert headers["X-Cache"] == "MISS"
-    assert headers["Cache-Control"] == "private, max-age=30"
+    assert headers["Cache-Control"] == "private, no-store"
 
     same = dict(payload, video=dict(payload["video"]))
     assert _manifest_headers(same, "HIT")["ETag"] == headers["ETag"]

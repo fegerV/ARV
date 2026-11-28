@@ -119,7 +119,7 @@ async def init_db() -> None:
     logger.info("Database initialized (migrations handled separately)")
 
 
-def _is_sqlite_locked_error(exc: OperationalError) -> bool:
+def _is_sqlite_locked_error(exc: Exception) -> bool:
     """True if error is SQLite 'database is locked' / 'database is busy'."""
     msg = str(exc).lower()
     return "locked" in msg or "busy" in msg
@@ -129,89 +129,87 @@ async def seed_defaults() -> None:
     """Seed default storage connection and company if missing.
     Retries on SQLite 'database is locked' (e.g. during uvicorn --reload).
     """
-    from sqlalchemy import select, func
-    from app.models.storage import StorageConnection
+    from pathlib import Path
+
+    from sqlalchemy import select, text, update
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    from sqlalchemy.exc import IntegrityError
+
     from app.models.company import Company
+    from app.models.storage import StorageConnection
     from app.models.user import User
     from app.core.security import get_password_hash
     from app.enums import CompanyStatus
-    from pathlib import Path
 
     for attempt in range(SEED_DEFAULTS_RETRY_COUNT):
         try:
             async with AsyncSessionLocal() as session:
-                # Default admin user
-                res_user = await session.execute(select(User).where(User.email == settings.ADMIN_EMAIL))
-                admin_user = res_user.scalar_one_or_none()
-                if not admin_user:
-                    admin_user = User(
+                # One transaction, conditional inserts only. Several Gunicorn
+                # workers may run this concurrently: DO NOTHING keeps whichever
+                # row was inserted first and never overwrites operator data.
+                async with session.begin():
+                    dialect = session.bind.dialect.name if session.bind is not None else "sqlite"
+                    if dialect == "postgresql":
+                        await session.execute(
+                            text("SELECT pg_advisory_xact_lock(hashtext('arv_seed_defaults'))")
+                        )
+                    inserter = pg_insert if dialect == "postgresql" else sqlite_insert
+
+                    Path(settings.STORAGE_BASE_PATH).mkdir(parents=True, exist_ok=True)
+
+                    admin_values = dict(
                         email=settings.ADMIN_EMAIL,
                         hashed_password=get_password_hash(settings.ADMIN_DEFAULT_PASSWORD),
                         full_name="V-Portal Admin",
                         role="admin",
                         is_active=True,
+                        is_super_admin=True,
                     )
-                    session.add(admin_user)
-                    await session.flush()
-                    logger.info("default_admin_created", user_id=admin_user.id)
-                else:
-                    logger.info("default_admin_exists", user_id=admin_user.id)
-
-                if not admin_user.is_super_admin:
-                    admin_user.is_super_admin = True
-
-                # Default local storage connection
-                res_storage = await session.execute(select(StorageConnection).where(StorageConnection.name == "Local Storage"))
-                default_storage = res_storage.scalar_one_or_none()
-                if not default_storage:
-                    storage_path = Path(settings.STORAGE_BASE_PATH)
-                    storage_path.mkdir(parents=True, exist_ok=True)
-                    default_storage = StorageConnection(
-                        name="Local Storage",
-                        provider="local_disk",
-                        base_path=str(storage_path),
-                        is_active=True,
-                        is_default=True,
+                    await session.execute(
+                        inserter(User).values(**admin_values).on_conflict_do_nothing(
+                            index_elements=["email"]
+                        )
                     )
-                    session.add(default_storage)
-                    await session.flush()
-                    logger.info("local_storage_structure_created", base_path=str(storage_path))
+                    admin_id = (await session.execute(
+                        select(User.id).where(User.email == settings.ADMIN_EMAIL)
+                    )).scalar_one()
 
-                # Default company
-                DEFAULT_COMPANY_NAMES = ["V-Portal", "Vertex AR", "VertexAR", "v-portal", "vertex-ar", "vertexar"]
-                res_company = await session.execute(
-                    select(Company).where(
-                        (func.lower(Company.name).in_([n.lower() for n in DEFAULT_COMPANY_NAMES]))
-                        | (Company.slug == "vertex-ar")
+                    await session.execute(
+                        inserter(StorageConnection).values(
+                            name="Local Storage",
+                            provider="local_disk",
+                            base_path=str(Path(settings.STORAGE_BASE_PATH)),
+                            is_active=True,
+                            is_default=True,
+                        ).on_conflict_do_nothing(index_elements=["name"])
                     )
-                )
-                default_company = res_company.scalar_one_or_none()
-                if not default_company:
-                    default_company = Company(
-                        name="V-Portal",
-                        slug="vertex-ar",
-                        contact_email=settings.ADMIN_EMAIL,
-                        status=CompanyStatus.ACTIVE,
+
+                    await session.execute(
+                        inserter(Company).values(
+                            name="V-Portal",
+                            slug="vertex-ar",
+                            contact_email=settings.ADMIN_EMAIL,
+                            status=CompanyStatus.ACTIVE,
+                        ).on_conflict_do_nothing(index_elements=["slug"])
                     )
-                    session.add(default_company)
-                    await session.flush()
-                    logger.info("default_company_created", company_id=default_company.id)
-                else:
-                    default_company.name = "V-Portal"
-                    default_company.slug = "vertex-ar"
-                    default_company.contact_email = settings.ADMIN_EMAIL
-                    default_company.status = CompanyStatus.ACTIVE
-                    logger.info("default_company_updated", company_id=default_company.id)
+                    company_id = (await session.execute(
+                        select(Company.id).where(Company.slug == "vertex-ar")
+                    )).scalar_one()
 
-                if admin_user.company_id is None:
-                    admin_user.company_id = default_company.id
-
-                await session.commit()
-                logger.info("defaults_seeded")
+                    # Fill only a missing assignment; never reset a password,
+                    # role, company name or storage path chosen by an operator.
+                    await session.execute(
+                        update(User)
+                        .where(User.id == admin_id, User.company_id.is_(None))
+                        .values(company_id=company_id)
+                    )
+            logger.info("defaults_seeded")
             return
-        except OperationalError as e:
-            if _is_sqlite_locked_error(e) and attempt < SEED_DEFAULTS_RETRY_COUNT - 1:
-                logger.debug("seed_defaults_retry", attempt=attempt + 1, error=str(e))
+        except (OperationalError, IntegrityError) as exc:
+            retriable = isinstance(exc, IntegrityError) or _is_sqlite_locked_error(exc)
+            if retriable and attempt < SEED_DEFAULTS_RETRY_COUNT - 1:
+                logger.debug("seed_defaults_retry", attempt=attempt + 1, error=str(exc))
                 await asyncio.sleep(SEED_DEFAULTS_RETRY_DELAY_SEC)
             else:
                 raise

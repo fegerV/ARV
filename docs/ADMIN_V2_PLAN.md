@@ -217,6 +217,11 @@ enabled in code by these documents.
 - [x] Direct legacy handler calls enforce permissions; rotation writes validate
       video ownership; AI generation disabled until a provider exists.
 - [x] Playwright critical journey and Docker production smoke added to CI.
+- [x] Release fixes: `.env.test` sourced for Playwright migrations/server, QA
+      project seeded, UI file uploads in the journey; PGPASSWORD and split
+      checks in Docker smoke; atomic idempotent startup seeding; queue lease
+      heartbeat/ownership guards; `time_of_day` parity for Viewer; rotation PUT
+      validation. CI green status still to be confirmed on GitHub.
 - [ ] Resumable/chunked HTTP uploads (deferred: a dropped connection still
       requires re-uploading; existing 100 MB limit and atomic writes remain).
 - [x] Browser smoke extended to the video library, calendar and playback

@@ -36,6 +36,87 @@ async def test_rotation_rejects_video_from_another_content():
 
 
 @pytest.mark.asyncio
+async def test_update_rotation_rejects_foreign_video_ids():
+    from app.api.routes import rotation
+    from app.models.video_rotation_schedule import VideoRotationSchedule
+
+    sched = SimpleNamespace(id=12, ar_content_id=41)
+    ar_content = SimpleNamespace(id=41, company_id=1)
+
+    class _EmptyIds:
+        def scalars(self):
+            return SimpleNamespace(all=lambda: [])
+
+    class _Db:
+        def __init__(self):
+            self.get_map = {
+                (VideoRotationSchedule, 12): sched,
+                (rotation.ARContent, 41): ar_content,
+            }
+            self.commits = 0
+
+        async def get(self, model, pk):
+            return self.get_map.get((model, pk))
+
+        async def execute(self, _stmt):
+            return _EmptyIds()
+
+        async def commit(self):
+            self.commits += 1
+
+    db = _Db()
+    with pytest.raises(HTTPException) as exc:
+        await rotation.update_rotation(
+            12,
+            {"default_video_id": "999"},
+            current_user=SimpleNamespace(is_super_admin=True),
+            db=db,
+        )
+    assert exc.value.status_code == 400
+    assert db.commits == 0
+
+
+@pytest.mark.asyncio
+async def test_get_active_video_uses_normalized_now_for_time_of_day(monkeypatch):
+    from app.services import video_scheduler
+
+    seen = {}
+
+    async def fake_rule(*_args, **_kwargs):
+        return SimpleNamespace(
+            time_of_day=None, date_rules=[], rotation_type="fixed",
+            default_video_id=None, video_sequence=[],
+        )
+
+    async def no_schedules(*_args, **_kwargs):
+        return []
+
+    def fake_rotation_applies(_rule, check_date, at, _tz):
+        seen["at"] = at
+        return check_date
+
+    monkeypatch.setattr(video_scheduler, "get_rotation_rule", fake_rule)
+    monkeypatch.setattr(video_scheduler, "get_videos_with_active_schedules", no_schedules)
+    monkeypatch.setattr(video_scheduler, "rotation_applies", fake_rotation_applies)
+
+    content = SimpleNamespace(id=1, active_video_id=None, rotation_state=0)
+
+    class _Db:
+        async def get(self, model, pk):
+            return content if model is video_scheduler.ARContent else None
+
+        async def execute(self, _stmt):
+            return SimpleNamespace(
+                scalar_one_or_none=lambda: None,
+                scalars=lambda: SimpleNamespace(all=lambda: []),
+            )
+
+    await video_scheduler.get_active_video(1, _Db())
+    assert seen["at"] is not None
+    assert seen["at"].tzinfo is not None
+
+
+@pytest.mark.asyncio
 async def test_direct_delete_handler_checks_permission():
     from app.api.routes.ar_content import delete_ar_content_by_id
 

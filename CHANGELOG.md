@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Фиксация релизных ошибок (2026-11-28)
+
+- Playwright CI: миграции и тестовый сервер теперь читают `.env.test`
+  (`SECRET_KEY` больше не отсутствует), проект QA создаётся явно, сценарий
+  загружает фото/видео через форму Vue и получает QR из экрана успеха.
+- Docker smoke: `PGPASSWORD` для pg_dump/createdb/pg_restore; проверки
+  разделены на чистую БД, backup+restore, обновление схемы и сохранность
+  AR-объекта/QR/UUID/видео/расписаний; добавлены login/bootstrap/manifest.
+- `seed_defaults()`: атомарные conditional INSERT + advisory lock; существующие
+  пароли, пути хранилища и компании не перезаписываются; добавлены тесты
+  конкурентности и идемпотентности.
+- `media_queue`: heartbeat/lease, проверка владельца, отказ от устаревших
+  превью при удалении/замене видео, `dead` для исчерпавших попытки,
+  идемпотентный `force=True`, rollback и очистка temp-файлов.
+- `rotation_applies()` получает нормализованное время и в обычном Viewer;
+  `/manifest` отдаёт `Cache-Control: private, no-store`; PUT rotation
+  проверяет принадлежность видео так же, как POST.
+
 ### Стабилизация Admin v2 (2026-11-28)
 
 - **Безопасность зависимостей**: `python-jose` и `ecdsa` (PYSEC-2026-4298,

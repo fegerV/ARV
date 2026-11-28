@@ -497,7 +497,9 @@ async def get_active_video(
         }
 
     # 3) Check VideoRotationSchedule rule (new architecture)
-    rule_date = rotation_applies(rotation_rule, check_date, at, timezone_name) if rotation_rule else None
+    # Use the normalized UTC instant, not the raw argument: ordinary viewer
+    # calls pass no `at`, and would otherwise ignore time_of_day boundaries.
+    rule_date = rotation_applies(rotation_rule, check_date, now, timezone_name) if rotation_rule else None
     if rotation_rule and rule_date is not None:
         video = None
 
@@ -604,6 +606,7 @@ def rotation_applies(
     rule_date = check_date
     time_of_day = getattr(rule, "time_of_day", None)
     if time_of_day is not None and at is not None:
+        at = _ensure_utc(at)
         try:
             if isinstance(time_of_day, str):
                 hour, minute = (int(part) for part in time_of_day.split(":")[:2])

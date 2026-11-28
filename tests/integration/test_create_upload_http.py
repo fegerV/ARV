@@ -206,8 +206,16 @@ async def test_missing_file_and_deleted_video_are_not_marked_as_broken_source(qa
             id=1, ar_content_id=1, filename="missing.mp4",
             video_path=str(tmp_path / "does-not-exist.mp4"), status="uploaded",
         ))
-        session.add(MediaJob(id=1, video_id=1, status="pending", attempts=0, max_attempts=3))
-        session.add(MediaJob(id=2, video_id=99, status="processing", attempts=1, max_attempts=3))
+        session.add(MediaJob(
+            id=1, video_id=1, status="processing", worker_id="worker",
+            lease_until=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=2),
+            attempts=1, max_attempts=3,
+        ))
+        session.add(MediaJob(
+            id=2, video_id=99, status="processing", worker_id="worker",
+            lease_until=datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=2),
+            attempts=1, max_attempts=3,
+        ))
         await session.commit()
 
     async with factory() as session:
