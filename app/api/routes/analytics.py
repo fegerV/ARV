@@ -9,6 +9,7 @@ import structlog
 import time
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, distinct, text
 
@@ -16,6 +17,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.ar_view_session import ARViewSession
 from app.models.analytics_event import AnalyticsEvent
+from app.models.device_diagnostic import DeviceDiagnostic
 from app.models.ar_content import ARContent
 from app.models.project import Project
 from app.models.company import Company
@@ -497,3 +499,72 @@ async def mobile_analytics_event(payload: dict, request: Request, db: AsyncSessi
             session.video_played = True
     await db.commit()
     return {"status": "recorded", "event_type": event_type, "session_id": session_uuid}
+
+
+# ── Device compatibility diagnostics (pre-QR, privacy preserving) ────────
+
+_ALLOWED_DIAGNOSTIC_EVENTS = frozenset({
+    "app_open", "arcore_check", "arcore_session_created", "arcore_session_failed",
+})
+
+
+class DeviceDiagnosticPayload(BaseModel):
+    """Bounded payload; forbidden device identifiers are not part of the schema."""
+
+    event_id: str = Field(min_length=8, max_length=64)
+    installation_id: str = Field(min_length=8, max_length=64)
+    event_type: str = Field(default="arcore_check", max_length=40)
+    app_version: str | None = Field(default=None, max_length=32)
+    version_code: int | None = Field(default=None, ge=0, le=10_000_000)
+    api_level: int | None = Field(default=None, ge=0, le=100)
+    android_version: str | None = Field(default=None, max_length=32)
+    manufacturer: str | None = Field(default=None, max_length=64)
+    device_model: str | None = Field(default=None, max_length=96)
+    arcore_version: str | None = Field(default=None, max_length=32)
+    arcore_check: str | None = Field(default=None, max_length=48)
+    arcore_session_result: str | None = Field(default=None, max_length=48)
+
+    @field_validator("event_type")
+    @classmethod
+    def known_event(cls, value: str) -> str:
+        if value not in _ALLOWED_DIAGNOSTIC_EVENTS:
+            raise ValueError("unsupported event_type")
+        return value
+
+    @field_validator("arcore_check", "arcore_session_result")
+    @classmethod
+    def known_state(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        allowed = {
+            "SUPPORTED_INSTALLED", "SUPPORTED_NOT_INSTALLED", "SUPPORTED_APK_TOO_OLD",
+            "UNSUPPORTED_DEVICE_NOT_CAPABLE", "UNKNOWN_CHECKING", "UNKNOWN_TIMED_OUT",
+            "UNKNOWN_ERROR", "SUCCESS", "FAILED",
+        }
+        if value not in allowed:
+            raise ValueError("unsupported diagnostic state")
+        return value
+
+
+@router.post("/mobile/device-diagnostics")
+@rate_limit("60/minute")
+async def record_device_diagnostic(
+    payload: DeviceDiagnosticPayload,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    del request  # rate limiter requires the argument
+    """Record one bounded device-compatibility event.
+
+    No AR object/session is required. Identical event_ids are idempotent, so a
+    retry after a network failure never double-counts a check.
+    """
+    existing = (await db.execute(
+        select(DeviceDiagnostic.id).where(DeviceDiagnostic.event_id == payload.event_id)
+    )).scalar_one_or_none()
+    if existing is not None:
+        return {"status": "duplicate", "event_id": payload.event_id}
+
+    db.add(DeviceDiagnostic(**payload.model_dump()))
+    await db.commit()
+    return {"status": "recorded", "event_id": payload.event_id}

@@ -18,8 +18,15 @@ All notable changes to this project will be documented in this file.
   офлайн-доступности; старые клиенты их игнорируют.
 - Добавлены `docs/V-PORTAL-1.1.0-PLAN.md` и
   `docs/OFFLINE-CONTENT-ARCHITECTURE.md`; CI Android запускает unit-тесты и lint.
+- Плавающий режим: единое состояние звука (не два независимых volume), кнопка
+  mute/unmute, задержка 250 мс против мерцания, пауза плееров в onPause.
+- Нижняя панель AR: компактные 48dp-иконки, content descriptions, индикатор и
+  таймер записи, учёт WindowInsets.
+- Backend: `POST /api/analytics/mobile/device-diagnostics` и раздел Admin v2
+  «Совместимость устройств» (счёт по уникальным installation_id).
 - **Офлайн-воспроизведение пока НЕ объявляется готовым**: нет проверки на
-  физическом устройстве в авиарежиме.
+  физическом устройстве в авиарежиме; UI «Мои коды» и реальный прогресс ещё не
+  подключены; клиентская отправка диагностики через WorkManager не реализована.
 
 ### Фиксация релизных ошибок (2026-11-28)
 

@@ -116,6 +116,14 @@
 .calendar-warning { display: inline-flex; align-items: center; gap: 5px; color: var(--warning) !important; }
 .alert-warning { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-left: 3px solid var(--warning); border-radius: 9px; background: color-mix(in srgb, var(--warning) 8%, var(--surface)); color: var(--warning); font-size: 12px; }
 .simulator-controls .field { min-width: 0; }
+.device-compat { margin-top: 18px; padding-bottom: 18px; }
+.device-compat .stat-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 12px; padding: 0 18px; }
+.compat-states { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 8px; padding: 16px 18px 0; }
+.compat-state { display: flex; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: 11px; }
+.compat-state strong { color: var(--text); }
+.compat-lists { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 18px; padding: 16px 18px 0; }
+.compat-lists h3 { margin: 0 0 8px; font-size: 12px; }
+.compat-lists p { margin: 0 0 5px; color: var(--muted); font-size: 11px; }
 .creation-success { max-width: 820px; margin: 0 auto; }
 .creation-success-body { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 22px; align-items: start; }
 .creation-qr { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--muted); font-size: 11px; }

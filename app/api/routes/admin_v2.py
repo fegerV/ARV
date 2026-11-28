@@ -24,6 +24,7 @@ from app.html.i18n import get_request_locale, normalize_locale
 from app.models.ar_content import ARContent
 from app.models.ar_view_session import ARViewSession
 from app.models.backup import BackupHistory
+from app.models.device_diagnostic import DeviceDiagnostic
 from app.models.company import Company
 from app.models.project import Project
 from app.models.user import User
@@ -770,6 +771,89 @@ async def calendar_events(
         "timezone": str(tz),
         "events": events,
     }
+
+
+@router.get("/analytics/device-compatibility")
+async def device_compatibility(
+    days: int = Query(30, ge=1, le=365),
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Device compatibility stats counted by unique installation_id.
+
+    Events and installations are reported separately: repeated checks from one
+    installation must not inflate installation counts. UNKNOWN stays distinct
+    from confirmed UNSUPPORTED.
+    """
+    del current_user
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    rows = (await db.execute(
+        select(DeviceDiagnostic).where(DeviceDiagnostic.created_at >= since)
+    )).scalars().all()
+
+    def installations_where(*conditions) -> int:
+        ids = {row.installation_id for row in rows if all(condition(row) for condition in conditions)}
+        return len(ids)
+
+    checks = [row for row in rows if row.event_type == "arcore_check"]
+    states = (
+        "SUPPORTED_INSTALLED", "SUPPORTED_NOT_INSTALLED", "SUPPORTED_APK_TOO_OLD",
+        "UNSUPPORTED_DEVICE_NOT_CAPABLE", "UNKNOWN_CHECKING", "UNKNOWN_TIMED_OUT",
+        "UNKNOWN_ERROR",
+    )
+    supported_ids = {
+        row.installation_id for row in checks
+        if row.arcore_check and row.arcore_check.startswith("SUPPORTED")
+    }
+    checked_ids = {row.installation_id for row in checks}
+
+    return {
+        "days": days,
+        "events_total": len(rows),
+        "installations_total": len({row.installation_id for row in rows}),
+        "checked_installations": len(checked_ids),
+        "supported_installations": len(supported_ids),
+        "supported_percent": round(100.0 * len(supported_ids) / len(checked_ids), 1) if checked_ids else 0.0,
+        "by_state": {
+            state: installations_where(lambda row, s=state: row.arcore_check == s)
+            for state in states
+        },
+        "top_models": [
+            {"model": model, "installations": count}
+            for model, count in sorted(
+                _count_installations_by(rows, lambda row: row.device_model).items(),
+                key=lambda item: (-item[1], item[0]),
+            )[:10]
+        ],
+        "android_versions": [
+            {"version": version, "installations": count}
+            for version, count in sorted(
+                _count_installations_by(rows, lambda row: row.android_version).items(),
+                key=lambda item: (-item[1], item[0]),
+            )[:10]
+        ],
+        "app_versions": [
+            {"version": version, "installations": count}
+            for version, count in sorted(
+                _count_installations_by(rows, lambda row: row.app_version).items(),
+                key=lambda item: (-item[1], item[0]),
+            )[:10]
+        ],
+        "session_results": {
+            result: installations_where(lambda row, r=result: row.arcore_session_result == r)
+            for result in ("SUCCESS", "FAILED")
+        },
+    }
+
+
+def _count_installations_by(rows, key) -> dict:
+    result: dict = {}
+    for row in rows:
+        value = key(row)
+        if not value:
+            continue
+        result.setdefault(value, set()).add(row.installation_id)
+    return {value: len(ids) for value, ids in result.items()}
 
 
 @router.get("/settings")

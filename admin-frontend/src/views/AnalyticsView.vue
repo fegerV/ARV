@@ -21,6 +21,28 @@ const analytics = useQuery({
   staleTime: 60_000,
 })
 
+interface DeviceCompatibility {
+  days: number
+  events_total: number
+  installations_total: number
+  checked_installations: number
+  supported_installations: number
+  supported_percent: number
+  by_state: Record<string, number>
+  top_models: Array<{ model: string; installations: number }>
+  android_versions: Array<{ version: string; installations: number }>
+  app_versions: Array<{ version: string; installations: number }>
+  session_results: Record<string, number>
+}
+
+const deviceCompatibility = useQuery({
+  queryKey: computed(() => ['device-compatibility', days.value]),
+  queryFn: () => api<DeviceCompatibility>(`/api/admin-v2/analytics/device-compatibility${query({ days: days.value })}`),
+  staleTime: 60_000,
+  retry: false,
+})
+const devices = computed(() => deviceCompatibility.data.value)
+
 const data = computed(() => analytics.data.value)
 const totalViews = computed(() => data.value?.summary.views || 0)
 const labels: Record<string, string> = {
@@ -183,5 +205,51 @@ function exportCsv() {
         </div>
       </section>
     </template>
+
+    <section class="card device-compat">
+      <div class="card-header">
+        <div>
+          <h2><Smartphone :size="18" /> Совместимость устройств</h2>
+          <p>Диагностика V-Portal до сканирования QR. Установки считаются по уникальному installation_id.</p>
+        </div>
+      </div>
+      <PageState
+        v-if="deviceCompatibility.isLoading.value || deviceCompatibility.isError.value"
+        :loading="deviceCompatibility.isLoading.value"
+        :error="deviceCompatibility.error.value?.message"
+        @retry="deviceCompatibility.refetch()"
+      />
+      <template v-else-if="devices">
+        <div class="stat-grid">
+          <StatCard label="Проверено установок" :value="formatNumber(devices.checked_installations)" :icon="Smartphone" />
+          <StatCard label="С поддержкой ARCore" :value="`${devices.supported_percent}%`" :icon="Users" />
+          <StatCard label="Всего событий" :value="formatNumber(devices.events_total)" :icon="Clock3" />
+          <StatCard label="Установок" :value="formatNumber(devices.installations_total)" :icon="Globe2" />
+        </div>
+        <div class="compat-states">
+          <div v-for="(count, state) in devices.by_state" :key="state" class="compat-state">
+            <span>{{ state.replaceAll('_', ' ').toLowerCase() }}</span>
+            <strong>{{ formatNumber(count) }}</strong>
+          </div>
+        </div>
+        <div class="compat-lists">
+          <div>
+            <h3>Популярные модели</h3>
+            <p v-for="item in devices.top_models" :key="item.model">{{ item.model }} — {{ formatNumber(item.installations) }}</p>
+            <p v-if="!devices.top_models.length" class="muted">Нет данных</p>
+          </div>
+          <div>
+            <h3>Версии Android</h3>
+            <p v-for="item in devices.android_versions" :key="item.version">{{ item.version }} — {{ formatNumber(item.installations) }}</p>
+            <p v-if="!devices.android_versions.length" class="muted">Нет данных</p>
+          </div>
+          <div>
+            <h3>Версии приложения</h3>
+            <p v-for="item in devices.app_versions" :key="item.version">{{ item.version }} — {{ formatNumber(item.installations) }}</p>
+            <p v-if="!devices.app_versions.length" class="muted">Нет данных</p>
+          </div>
+        </div>
+      </template>
+    </section>
   </div>
 </template>

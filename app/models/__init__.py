@@ -12,6 +12,7 @@ from .video_rotation_schedule import VideoRotationSchedule
 from .ar_view_session import ARViewSession
 from .analytics_event import AnalyticsEvent
 from .media_job import MediaJob
+from .device_diagnostic import DeviceDiagnostic
 from .notification import Notification
 from .settings import SystemSettings
 from .backup import BackupHistory
@@ -31,6 +32,7 @@ __all__ = [
     "ARViewSession",
     "AnalyticsEvent",
     "MediaJob",
+    "DeviceDiagnostic",
     "Notification",
     "SystemSettings",
     "BackupHistory",
