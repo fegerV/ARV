@@ -210,40 +210,24 @@ async def test_rotation_calendar_rejects_invalid_month():
 
 
 @pytest.mark.asyncio
-async def test_rotation_calendar_prefers_scheduled_video_then_sequence():
+async def test_rotation_calendar_delegates_to_playback_resolver(monkeypatch):
     from app.api.routes import rotation
+    from app.services import video_scheduler
 
-    january_second = datetime(2025, 1, 2)
-    vids = [
-        SimpleNamespace(id=10, filename="Promo", rotation_order=1, ar_content_id=5, is_active=True, subscription_end=None),
-        SimpleNamespace(id=20, filename="Loop A", rotation_order=2, ar_content_id=5, is_active=True, subscription_end=None),
-        SimpleNamespace(id=30, filename="Loop B", rotation_order=3, ar_content_id=5, is_active=True, subscription_end=None),
-    ]
-    windows = [
-        SimpleNamespace(
-            video_id=10,
-            start_time=january_second,
-            end_time=january_second,
-            status="active",
-        )
-    ]
-    sched = SimpleNamespace(
-        rotation_type="daily_cycle",
-        default_video_id=None,
-        date_rules=[],
-        video_sequence=[20, 30],
-        random_seed=None,
-        is_active=True,
-    )
-    ar_content = SimpleNamespace(id=5, company_id=1, active_video_id=None)
-    db = _FakeDb(
-        get_map={(rotation.ARContent, 5): ar_content},
-        execute_results=[
-            _FakeScalarsResult(vids),
-            _FakeScalarsResult(windows),
-            _FakeScalarsResult([sched]),
-        ]
-    )
+    promo = SimpleNamespace(id=10, filename="Promo")
+    loop = SimpleNamespace(id=20, filename="Loop A")
+    seen_at = []
+
+    async def resolver(content_id, db, **kwargs):
+        assert content_id == 5
+        seen_at.append(kwargs["at"])
+        day = kwargs["at"].day
+        if day == 2:
+            return {"video": promo, "source": "schedule", "schedule_id": 1}
+        return {"video": loop, "source": "rotation_rule", "schedule_id": None}
+
+    monkeypatch.setattr(video_scheduler, "get_active_video", resolver)
+    db = _FakeDb(get_map={(rotation.ARContent, 5): SimpleNamespace(id=5, company_id=1)})
 
     result = await rotation.rotation_calendar(
         5,
@@ -254,46 +238,30 @@ async def test_rotation_calendar_prefers_scheduled_video_then_sequence():
 
     assert result["month"] == "2025-01"
     assert len(result["days"]) == 31
+    assert len(seen_at) == 31
     assert result["days"][0] == {
         "date": "2025-01-01", "video_id": 20, "title": "Loop A", "source": "rotation_rule",
     }
     assert result["days"][1] == {
         "date": "2025-01-02", "video_id": 10, "title": "Promo", "source": "schedule",
     }
-    assert result["days"][2] == {
-        "date": "2025-01-03", "video_id": 20, "title": "Loop A", "source": "rotation_rule",
-    }
 
 
 @pytest.mark.asyncio
-async def test_rotation_calendar_date_rule_overrides_cycle():
+async def test_rotation_calendar_date_rule_matches_resolver(monkeypatch):
     from app.api.routes import rotation
+    from app.services import video_scheduler
 
-    vids = [
-        SimpleNamespace(id=10, filename="Loop A", is_active=True, subscription_end=None),
-        SimpleNamespace(id=20, filename="Loop B", is_active=True, subscription_end=None),
-        SimpleNamespace(id=30, filename="Holiday", is_active=True, subscription_end=None),
-    ]
-    sched = SimpleNamespace(
-        rotation_type="daily_cycle",
-        default_video_id=None,
-        date_rules=[{"date": "2025-01-05", "video_id": 30, "recurring": False}],
-        video_sequence=[10, 20, 30],
-        random_seed=None,
-        is_active=True,
-    )
-    db = _FakeDb(
-        get_map={
-            (rotation.ARContent, 5): SimpleNamespace(
-                id=5, company_id=1, active_video_id=None
-            )
-        },
-        execute_results=[
-            _FakeScalarsResult(vids),
-            _FakeScalarsResult([]),
-            _FakeScalarsResult([sched]),
-        ],
-    )
+    holiday = SimpleNamespace(id=30, filename="Holiday")
+    loop = SimpleNamespace(id=10, filename="Loop A")
+
+    async def resolver(content_id, db, **kwargs):
+        if kwargs["at"].day == 5:
+            return {"video": holiday, "source": "date_rule", "schedule_id": None}
+        return {"video": loop, "source": "rotation_rule", "schedule_id": None}
+
+    monkeypatch.setattr(video_scheduler, "get_active_video", resolver)
+    db = _FakeDb(get_map={(rotation.ARContent, 5): SimpleNamespace(id=5, company_id=1)})
 
     result = await rotation.rotation_calendar(
         5,

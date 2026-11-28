@@ -84,8 +84,8 @@ Changes:
   reject expired videos and resolve deterministically; cross-content rule
   videos are rejected; random selection uses a local seeded RNG with null-safe
   weights; duplicate active schedule rows no longer raise.
-- The legacy monthly calendar is kept for compatibility but is still an
-  approximate date-level mirror (documented).
+- The legacy monthly calendar now delegates to the same resolver (local noon
+  in the configured timezone), so it agrees with the viewer and simulator.
 
 ### AR objects and video library (items 3–4)
 - Finished the in-progress list work: table/card modes, UUID/project search,
