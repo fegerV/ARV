@@ -63,6 +63,9 @@ import dagger.hilt.android.AndroidEntryPoint
 import ru.neuroimagen.arviewer.ui.VPortalViewModel
 import ru.neuroimagen.arviewer.util.CrashReporter
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
+import ru.neuroimagen.arviewer.data.offline.AnalyticsEventQueue
+import ru.neuroimagen.arviewer.data.offline.QueuedAnalyticsEvent
+import java.util.UUID
 import ru.neuroimagen.arviewer.recording.ArRecorder
 import java.io.File
 import java.io.FileInputStream
@@ -85,6 +88,19 @@ class VPortalActivity : AppCompatActivity() {
 
     @Inject
     lateinit var offlineFileStore: OfflineFileStore
+
+    private var currentManifest: ViewerManifest? = null
+
+    private fun track(eventType: String) {
+        val uniqueId = currentManifest?.uniqueId ?: return
+        AnalyticsEventQueue(this).enqueue(
+            QueuedAnalyticsEvent(
+                eventId = UUID.randomUUID().toString(),
+                eventType = eventType,
+                uniqueId = uniqueId,
+            ),
+        )
+    }
 
     private var arSession: Session? = null
     private var exoPlayer: ExoPlayer? = null
@@ -374,6 +390,7 @@ class VPortalActivity : AppCompatActivity() {
      * ARCore session creation.  Must be called on the main thread.
      */
     private fun setupArScene(session: Session, manifest: ViewerManifest) {
+        currentManifest = manifest
         floatingVideoAspectRatio = resolveVideoAspectRatio(manifest)
         val renderer = ArRenderer(
             appContext = applicationContext,
@@ -440,6 +457,7 @@ class VPortalActivity : AppCompatActivity() {
         audioButton = root.findViewById<ImageButton>(R.id.button_audio).apply {
             setOnClickListener {
                 floatingAudioEnabled = !floatingAudioEnabled
+                if (floatingAudioEnabled) track("floating_audio_enabled")
                 updateAudioButtonIcon()
                 applyAudioState()
             }
@@ -551,6 +569,7 @@ class VPortalActivity : AppCompatActivity() {
             recordingIndicator?.visibility = View.GONE
             recordingTimer?.visibility = View.GONE
             if (outputPath != null) {
+                track("recording_completed")
                 saveVideoToGallery(File(outputPath))
             } else {
                 Toast.makeText(this, R.string.video_save_failed, Toast.LENGTH_SHORT).show()
@@ -687,6 +706,7 @@ class VPortalActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                track("video_playback_failed")
                 Log.e(TAG, "Media3 player error: ${error.errorCodeName}", error)
                 CrashReporter.log("Media3 player error: ${error.errorCodeName}")
                 CrashReporter.recordException(error)
@@ -736,6 +756,7 @@ class VPortalActivity : AppCompatActivity() {
                 )
             }
         if (localVideo != null) {
+            track("offline_playback_started")
             val localItem = MediaItem.Builder().setUri(android.net.Uri.fromFile(localVideo)).build()
             return ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this))
                 .createMediaSource(localItem)
@@ -788,6 +809,8 @@ class VPortalActivity : AppCompatActivity() {
         val player = exoPlayer ?: return
         isMarkerTracking = isTracking
         if (isTracking) {
+            if (!hasTrackedMarkerOnce) track("marker_detected")
+            else track("marker_tracking_recovered")
             hasTrackedMarkerOnce = true
             hideFloatingVideoOverlay()
             arVideoSurface?.let { player.setVideoSurface(it) }
@@ -798,6 +821,7 @@ class VPortalActivity : AppCompatActivity() {
             if (!hasTrackedMarkerOnce) {
                 return
             }
+            track("marker_tracking_lost")
             showFloatingVideoOverlay()
             applyAudioState()
             player.playWhenReady = true
@@ -815,6 +839,7 @@ class VPortalActivity : AppCompatActivity() {
         overlayPlayer.setVideoTextureView(overlay)
         overlayPlayer.seekTo(mainPlayer.currentPosition)
         overlayPlayer.playWhenReady = true
+        track("floating_mode_entered")
         audioButton?.visibility = View.VISIBLE
         updateAudioButtonIcon()
         applyAudioState()

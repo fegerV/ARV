@@ -21,6 +21,7 @@ and plays the story with sound. No network request is required for playback.
 | 5 | "My Codes" screen | Done in code: list, filters, search, open/download/update/rename/share/favorite/delete; physical test pending |
 | 6 | Floating mode + audio button | Done in code (single-audio-state, debounce, audio button, adaptive bar); physical-device test pending |
 | 7 | ARCore compatibility analytics | Done in code: non-intrusive check, local event queue, WorkManager upload; client-device test pending |
+| 15 | Additional analytics events | Done: `event_id` idempotency on `/api/mobile/events`, expanded event types, Android queue + WorkManager, emission for scan/download/playback/marker/floating/recording events |
 | 8 | Backend device-diagnostics endpoint + Admin v2 section | Backend done: `POST /api/analytics/mobile/device-diagnostics`, dedupe by event_id, bounded Pydantic payload, rate limit, Admin v2 "Совместимость устройств" subsection. Android client sender/WorkManager queue pending |
 | 9 | Regression + physical-device tests | Pending (emulator is not proof of AR tracking) |
 | 10 | Signed AAB for RuStore | Pending: same signing key, no data loss from 1.0.6 |

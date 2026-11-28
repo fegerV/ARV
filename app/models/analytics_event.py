@@ -23,6 +23,7 @@ class AnalyticsEvent(Base):
     __tablename__ = "ar_analytics_events"
 
     __table_args__ = (
+        Index("uq_analytics_events_event_id", "event_id", unique=True),
         Index("ix_ar_analytics_events_created_at", "created_at"),
         Index("ix_ar_analytics_events_content_type", "ar_content_id", "event_type"),
         Index("ix_ar_analytics_events_session_id", "session_id"),
@@ -33,6 +34,7 @@ class AnalyticsEvent(Base):
     project_id = Column(Integer, ForeignKey("projects.id"), nullable=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=True)
     session_id = Column(String(36), nullable=True)
+    event_id = Column(String(64), nullable=True)
     event_type = Column(String(40), nullable=False)
     # SQLite uses JSON, PostgreSQL the native JSONB type.
     data = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)

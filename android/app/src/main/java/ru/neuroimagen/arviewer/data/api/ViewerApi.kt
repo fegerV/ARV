@@ -37,4 +37,7 @@ interface ViewerApi {
 
     @POST("api/analytics/mobile/device-diagnostics")
     suspend fun recordDeviceDiagnostic(@Body payload: DeviceDiagnosticPayload): Response<Unit>
+
+    @POST("api/mobile/events")
+    suspend fun recordAnalyticsEvent(@Body payload: Map<String, String>): Response<Unit>
 }

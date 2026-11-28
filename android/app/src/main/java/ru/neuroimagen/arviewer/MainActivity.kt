@@ -47,6 +47,9 @@ import ru.neuroimagen.arviewer.data.model.ArCoreCheckState
 import ru.neuroimagen.arviewer.data.model.DeviceDiagnosticPayload
 import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticQueue
 import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticWorker
+import ru.neuroimagen.arviewer.data.offline.AnalyticsEventQueue
+import ru.neuroimagen.arviewer.data.offline.AnalyticsEventWorker
+import ru.neuroimagen.arviewer.data.offline.QueuedAnalyticsEvent
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import ru.neuroimagen.arviewer.ar.ArSessionHelper
@@ -428,6 +431,15 @@ class MainActivity : AppCompatActivity() {
                 arcoreCheck = state.apiValue,
             ),
         )
+        queue.enqueue(
+            DeviceDiagnosticPayload(
+                eventId = UUID.randomUUID().toString(),
+                installationId = queue.installationId,
+                eventType = "app_open",
+                appVersion = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+            ),
+        )
         val request = PeriodicWorkRequestBuilder<DeviceDiagnosticWorker>(12, TimeUnit.HOURS)
             .setConstraints(
                 Constraints.Builder()
@@ -439,6 +451,18 @@ class MainActivity : AppCompatActivity() {
             "device_diagnostics",
             ExistingPeriodicWorkPolicy.KEEP,
             request,
+        )
+        val analyticsRequest = PeriodicWorkRequestBuilder<AnalyticsEventWorker>(6, TimeUnit.HOURS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork(
+            "vportal_analytics",
+            ExistingPeriodicWorkPolicy.KEEP,
+            analyticsRequest,
         )
     }
 
@@ -465,12 +489,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun track(eventType: String, uniqueId: String) {
+        AnalyticsEventQueue(this).enqueue(
+            QueuedAnalyticsEvent(
+                eventId = UUID.randomUUID().toString(),
+                eventType = eventType,
+                uniqueId = uniqueId,
+            ),
+        )
+    }
+
     /** Save the code and start a full offline download in the background. */
     private fun rememberCode(manifestJson: String, uniqueId: String) {
         val manifest = runCatching {
             gson.fromJson(manifestJson, ViewerManifest::class.java)
         }.getOrNull() ?: return
 
+        track("qr_scan_success", uniqueId)
+        track("content_download_started", uniqueId)
         lifecycleScope.launch(Dispatchers.IO) {
             val existing = savedCodeStore.find(uniqueId)
             savedCodeStore.save(
@@ -489,6 +525,10 @@ class MainActivity : AppCompatActivity() {
             )
             savedCodeStore.markOpened(uniqueId, System.currentTimeMillis())
             val ready = offlineContentRepository.ensureReady(manifest, uniqueId)
+            track(
+                if (ready) "content_download_completed" else "content_download_failed",
+                uniqueId,
+            )
             savedCodeStore.setStatus(
                 uniqueId,
                 if (ready) ru.neuroimagen.arviewer.data.offline.DownloadStatus.READY

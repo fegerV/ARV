@@ -424,6 +424,12 @@ async def mobile_analytics_update(payload: dict, request: Request, db: AsyncSess
 # video playback.
 _ALLOWED_EVENT_TYPES = frozenset({
     "qr_open", "manifest_request", "marker_detected", "video_played", "view_end",
+    # V-Portal 1.1.0 client lifecycle. All are optional for old clients.
+    "app_open", "qr_scan_success", "content_download_started",
+    "content_download_completed", "content_download_failed",
+    "offline_playback_started", "marker_tracking_lost", "marker_tracking_recovered",
+    "video_playback_failed", "floating_mode_entered", "floating_audio_enabled",
+    "recording_completed",
 })
 
 
@@ -449,6 +455,14 @@ async def mobile_analytics_event(payload: dict, request: Request, db: AsyncSessi
     event_type = _clean_str(payload.get("event_type"), 40)
     if event_type not in _ALLOWED_EVENT_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported event_type")
+
+    event_id = _clean_str(payload.get("event_id"), 64)
+    if event_id:
+        seen = (await db.execute(
+            select(AnalyticsEvent.id).where(AnalyticsEvent.event_id == event_id)
+        )).scalar_one_or_none()
+        if seen is not None:
+            return {"status": "duplicate", "event_type": event_type}
 
     session_uuid = None
     raw_session = _clean_str(payload.get("session_id"), 36)
@@ -489,6 +503,7 @@ async def mobile_analytics_event(payload: dict, request: Request, db: AsyncSessi
         project_id=ar_content.project_id,
         company_id=ar_content.company_id,
         session_id=session_uuid,
+        event_id=event_id,
         event_type=event_type,
         data=data,
     ))

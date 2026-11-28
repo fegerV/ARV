@@ -274,6 +274,40 @@ async def test_mobile_events_signature_is_opt_in(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_mobile_events_accept_vportal_events_and_dedupe_event_id():
+    from app.api.routes import analytics
+
+    event_id = str(uuid4())
+    ar_content = SimpleNamespace(id=21, project_id=3, company_id=2)
+    db = _FakeDb(execute_results=[
+        _FakeScalarOneOrNoneResult(None),  # no prior event_id
+        _FakeScalarOneOrNoneResult(ar_content),
+    ])
+
+    result = await analytics.mobile_analytics_event(
+        {
+            "event_id": event_id,
+            "event_type": "offline_playback_started",
+            "ar_content_unique_id": str(uuid4()),
+        },
+        _mock_request(),
+        db,
+    )
+    assert result["status"] == "recorded"
+    assert db.added.event_type == "offline_playback_started"
+    assert db.added.event_id == event_id
+
+    db = _FakeDb(execute_results=[_FakeScalarOneOrNoneResult(7)])
+    duplicate = await analytics.mobile_analytics_event(
+        {"event_id": event_id, "event_type": "offline_playback_started"},
+        _mock_request(),
+        db,
+    )
+    assert duplicate["status"] == "duplicate"
+    assert db.added is None
+
+
+@pytest.mark.asyncio
 async def test_mobile_events_record_distinct_stage_without_new_session():
     from app.api.routes import analytics
 
