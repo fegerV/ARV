@@ -95,6 +95,7 @@ class QrScannerActivity : AppCompatActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     private fun startCamera() {
         scannerActive = true
         val cameraProviderFuture = ProcessCameraProvider.getInstance(this)
