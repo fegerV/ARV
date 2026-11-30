@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### V-Portal 1.1.0 (Android, в работе)
 
+- Добавлен ручной workflow `Android build (manual / release)` для сборки APK
+  или подписанного AAB с проверкой подписи.
 - Добавлены чек-листы: `docs/SERVER_DEPLOY_CHECKLIST.md` (обновление сервера)
   и `docs/VPORTAL_110_PHYSICAL_TEST.md` (физическая приёмка офлайн-режима).
 

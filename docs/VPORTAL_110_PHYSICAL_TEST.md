@@ -6,7 +6,10 @@ An emulator does not confirm AR tracking.
 ## Preparation
 
 - [ ] Signed AAB built with the **existing** release key (`portal-ar`), same
-      `applicationId ru.neuroimagen.arviewer`, `versionCode 7`.
+      `applicationId ru.neuroimagen.arviewer`, `versionCode 7`. Trigger the
+      manual workflow `Actions → Android build (manual / release)` with
+      `build_type=aab`; it runs unit tests/lint and verifies the signing block
+      before uploading the AAB artifact.
 - [ ] Update installed over 1.0.6 without losing data (saved codes, prefs,
       `filesDir/offline/`).
 - [ ] Phone connected to Wi-Fi; a fresh QR code printed/available.
