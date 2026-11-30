@@ -108,10 +108,10 @@ test('administrator cycle: login → create → QR → manifest → new story �
   const rule = await apiPost(page, `/api/rotation/ar-content/${content.id}`, {
     data: {
       rotation_type: 'date_specific',
-      default_video_id: String(firstManifest.video.id),
-      date_rules: JSON.stringify([{ date: tomorrow, video_id: newVideo.id, recurring: false }]),
-      video_sequence: '[]',
-      is_active: 'true',
+      default_video_id: firstManifest.video.id,
+      date_rules: [{ date: tomorrow, video_id: newVideo.id, recurring: false }],
+      video_sequence: [],
+      is_active: true,
     },
   })
   expect(rule.ok(), await rule.text()).toBeTruthy()
