@@ -109,6 +109,19 @@ jobs:
           alembic downgrade -1
           alembic upgrade head
 
+      # Full playback path on real PostgreSQL/asyncpg: this is where tz-aware
+      # binds against TIMESTAMP WITHOUT TIME ZONE and DISTINCT/ORDER BY fail.
+      - name: PostgreSQL integration tests (viewer, schedule, media queue)
+        run: |
+          set -a
+          . ./.env.test
+          set +a
+          export TEST_DATABASE_URL="postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/vertex_ar"
+          python -m pytest -q -m integration \
+            tests/integration/test_video_scheduler_postgres.py \
+            tests/integration/test_media_queue_postgres.py \
+            --no-cov
+
   dependency-audit:
     runs-on: ubuntu-latest
     steps:

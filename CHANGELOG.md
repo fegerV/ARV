@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Последние блокирующие ошибки (2026-12-01)
+
+- `QrScannerActivity`: `@androidx.annotation.OptIn(ExperimentalGetImage)` на методе
+  `processImage()` вместо file-level OptIn.
+- `get_videos_with_active_schedules()`: отдельный `now_naive` для
+  `subscription_end` (TIMESTAMP WITHOUT TIME ZONE); `now` (aware) остаётся для
+  окон расписания — исправлена ошибка asyncpg при реальной PostgreSQL.
+- Playwright: `unique_id` берётся из поля API (добавлен в create-схему), а не
+  из разбора `public_link`; проверка UUID и согласованности деталей.
+- Backend CI: PostgreSQL integration-тесты воспроизведения и media queue
+  запускаются в job `postgres-migrations` через `TEST_DATABASE_URL`.
+
 ### Устранение блокирующих ошибок (2026-11-30)
 
 - `FullFileDownloader`: корректный цикл попыток (403→refresh→новый запрос),

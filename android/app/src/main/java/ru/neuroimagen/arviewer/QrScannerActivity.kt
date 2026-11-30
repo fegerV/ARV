@@ -1,5 +1,4 @@
-﻿@file:OptIn(androidx.camera.core.ExperimentalGetImage::class)
-package ru.neuroimagen.arviewer
+﻿package ru.neuroimagen.arviewer
 
 import android.Manifest
 import android.content.Intent
@@ -139,6 +138,7 @@ class QrScannerActivity : AppCompatActivity() {
     }
 
     @androidx.camera.core.ExperimentalGetImage
+    @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     private fun processImage(imageProxy: ImageProxy) {
         if (!scannerActive || isProcessing || isFinishing || isDestroyed) {
             imageProxy.close()

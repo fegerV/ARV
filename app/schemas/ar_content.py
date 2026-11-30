@@ -108,6 +108,7 @@ class ARContentCreateResponse(BaseModel):
 
     id: int
     order_number: str
+    unique_id: str | None = None
     public_link: str
     qr_code_url: str
     photo_url: str

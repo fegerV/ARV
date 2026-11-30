@@ -902,6 +902,7 @@ async def _create_ar_content(
         return ARContentCreateResponse(
             id=ar_content.id,
             order_number=ar_content.order_number,
+            unique_id=str(ar_content.unique_id),
             public_link=build_unique_link(ar_content.unique_id),
             qr_code_url=ar_content.qr_code_url,
             photo_url=ar_content.photo_url,

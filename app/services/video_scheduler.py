@@ -144,6 +144,10 @@ async def get_active_video_schedule(video_id: int, db: AsyncSession, now: dateti
 async def get_videos_with_active_schedules(ar_content_id: int, db: AsyncSession, now: datetime = None) -> list[Video]:
     """Get all videos for AR content that have active schedules right now."""
     now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
+    # Video.subscription_end is TIMESTAMP WITHOUT TIME ZONE (naive UTC), while
+    # VideoSchedule.start_time/end_time are timezone-aware. asyncpg rejects a
+    # mix, so bind each comparison with a matching value.
+    now_naive = now.replace(tzinfo=None)
 
     # A scheduling window is only playable if the video's subscription is
     # still valid, and overlapping windows must resolve deterministically
@@ -173,7 +177,7 @@ async def get_videos_with_active_schedules(ar_content_id: int, db: AsyncSession,
         .where(
             Video.ar_content_id == ar_content_id,
             Video.is_active.is_(True),
-            or_(Video.subscription_end.is_(None), Video.subscription_end > now),
+            or_(Video.subscription_end.is_(None), Video.subscription_end > now_naive),
         )
         .order_by(active_windows.c.earliest_start_time.asc(), Video.id.asc())
     )

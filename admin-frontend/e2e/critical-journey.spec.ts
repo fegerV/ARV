@@ -73,7 +73,12 @@ test('administrator cycle: login → create → QR → manifest → new story �
   const content = await detail.json()
   expect(content.qr_code_url).toBeTruthy()
 
-  const uniqueId = String(content.public_link).split('/').pop()
+  // Use the API's explicit UUID field. Parsing the public link was fragile and
+  // produced "Invalid unique_id format" when the link had a trailing slash.
+  const uniqueId = String(content.unique_id)
+  expect(uniqueId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  expect(content.public_link).toBeTruthy()
+  expect(String(content.public_link)).toContain(uniqueId)
   const manifest = await page.request.get(`/api/viewer/ar/${uniqueId}/manifest`)
   expect(manifest.ok(), await manifest.text()).toBeTruthy()
   const firstManifest = await manifest.json()
