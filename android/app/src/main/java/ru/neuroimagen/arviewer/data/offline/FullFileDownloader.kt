@@ -18,15 +18,15 @@ class FullFileDownloader(private val client: OkHttpClient) {
 
     private sealed interface Outcome {
         /** Body completely written to the part file; safe to verify and publish. */
-        data class Written(val total: Long?) : Outcome()
+        data class Written(val total: Long?) : Outcome
         /** URL expired: refresh succeeded, retry with a clean part. */
-        data class Refresh(val url: String) : Outcome()
+        data class Refresh(val url: String) : Outcome
         /** Transient failure: bounded retry with backoff. */
-        data object Retry : Outcome()
+        data object Retry : Outcome
         /** Range response unusable: drop .part and restart from byte 0. */
-        data object Restart : Outcome()
+        data object Restart : Outcome
         /** Permanent failure: no publish, no further requests. */
-        data object Fatal : Outcome()
+        data object Fatal : Outcome
     }
 
     suspend fun download(
