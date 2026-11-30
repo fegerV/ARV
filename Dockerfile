@@ -6,7 +6,10 @@ RUN npm ci --no-audit --no-fund
 COPY admin-frontend/ ./
 RUN npm run build
 
-FROM python:3.11-slim
+# Match pg_dump/pg_restore to the PostgreSQL 15 container deployment.
+# A newer Debian default client emits SET transaction_timeout, which PG15
+# cannot restore even when the dump itself came from that same PG15 server.
+FROM python:3.11-slim-bookworm
 
 # Установка переменных окружения
 ENV PYTHONUNBUFFERED=1 \
@@ -26,7 +29,7 @@ RUN rm -f /etc/apt/apt.conf.d/docker-clean \
     gcc \
     g++ \
     libpq-dev \
-    postgresql-client \
+    postgresql-client-15 \
     curl \
     ffmpeg \
     libffi-dev \
