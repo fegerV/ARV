@@ -3,6 +3,7 @@
     <!-- V-Portal Brand Colors (Modern Green Gradient) -->
     <color name="primary">#00E000</color>
     <color name="primary_variant">#00B800</color>
+    <color name="primary_dark">#00A800</color>
     <color name="on_primary">#04110A</color>
     
     <!-- Secondary accent (purple for contrast) -->

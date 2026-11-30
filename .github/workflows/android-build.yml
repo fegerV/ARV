@@ -75,6 +75,8 @@ jobs:
             android/app/build/test-results/testDebugUnitTest
             android/app/build/reports/tests/testDebugUnitTest
             android/app/build/reports/lint-results-debug.html
+            android/app/build/reports/lint-results-debug.txt
+            android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
           if-no-files-found: warn
           retention-days: 14
 
