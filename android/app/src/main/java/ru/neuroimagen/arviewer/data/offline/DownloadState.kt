@@ -36,7 +36,7 @@ enum class DownloadStage {
  */
 data class SavedCode(
     val uniqueId: String,
-    val displayName: String,
+    var displayName: String,
     val orderNumber: String? = null,
     val publicLink: String,
     val addedAtMillis: Long,

@@ -1,7 +1,7 @@
 package ru.neuroimagen.arviewer.data.offline
 
 import android.content.Context
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.gson.Gson
 import okhttp3.OkHttpClient
@@ -18,9 +18,9 @@ import java.util.concurrent.TimeUnit
 class DeviceDiagnosticWorker(
     context: Context,
     params: WorkerParameters,
-) : Worker(context, params) {
+) : CoroutineWorker(context, params) {
 
-    override fun doWork(): Result {
+    override suspend fun doWork(): Result {
         val queue = DeviceDiagnosticQueue(applicationContext)
         val client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -38,11 +38,12 @@ class DeviceDiagnosticWorker(
         var uploaded = 0
         for (event in queue.pending()) {
             try {
-                val response = api.recordDeviceDiagnostic(event).execute()
+                val response = api.recordDeviceDiagnostic(event)
+                val code: Int = response.raw().code
                 if (response.isSuccessful) {
                     queue.acknowledge(event.eventId)
                     uploaded++
-                } else if (response.code() >= 500) {
+                } else if (code >= 500) {
                     return Result.retry()
                 } else {
                     // Permanent rejection: drop it so the queue cannot stall.

@@ -1,7 +1,7 @@
 package ru.neuroimagen.arviewer.data.offline
 
 import android.content.Context
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.gson.Gson
 import okhttp3.OkHttpClient
@@ -14,9 +14,9 @@ import java.util.concurrent.TimeUnit
 class AnalyticsEventWorker(
     context: Context,
     params: WorkerParameters,
-) : Worker(context, params) {
+) : CoroutineWorker(context, params) {
 
-    override fun doWork(): Result {
+    override suspend fun doWork(): Result {
         val queue = AnalyticsEventQueue(applicationContext)
         val client = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -38,10 +38,11 @@ class AnalyticsEventWorker(
                 event.sessionId?.let { put("session_id", it) }
             }
             try {
-                val response = api.recordAnalyticsEvent(payload).execute()
-                if (response.isSuccessful || response.code() == 400) {
+                val response = api.recordAnalyticsEvent(payload)
+                val code: Int = response.raw().code
+                if (response.isSuccessful || code == 400) {
                     queue.acknowledge(event.eventId)
-                } else if (response.code() >= 500) {
+                } else if (code >= 500) {
                     return Result.retry()
                 }
             } catch (_: Exception) {
