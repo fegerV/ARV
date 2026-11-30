@@ -1,6 +1,6 @@
 package ru.neuroimagen.arviewer.data.offline
 
-import kotlinx.coroutines.runTest
+import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
