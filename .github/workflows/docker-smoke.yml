@@ -129,6 +129,8 @@ jobs:
           docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_ci -c \
             "SELECT status, count(*) FROM media_jobs GROUP BY status"
           test "${DONE:-0}" -ge 1
+          docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_ci -Atc \
+            "SELECT count(*) FROM media_jobs WHERE status <> 'done'" | grep -qx 0
           CID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["id"])')
           python3 scripts/testing/verify_release_smoke.py http://127.0.0.1:8000 "$CID" /tmp/arv-snapshot.json --capture
 

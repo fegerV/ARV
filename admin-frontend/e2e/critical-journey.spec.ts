@@ -104,6 +104,14 @@ test('administrator cycle: login → create → QR → manifest → new story �
   expect(videos.length).toBeGreaterThanOrEqual(2)
   const newVideo = videos[videos.length - 1]
 
+  // Additional uploads start disabled. Enable this story for scheduling while
+  // retaining the original default, so only the date rule selects the new one.
+  const enabled = await page.request.patch(`/api/videos/ar-content/${content.id}/videos/${newVideo.id}/active`, {
+    headers: { 'X-CSRF-Token': await csrf(page) },
+    data: { is_active: true },
+  })
+  expect(enabled.ok(), await enabled.text()).toBeTruthy()
+
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const rule = await apiPost(page, `/api/rotation/ar-content/${content.id}`, {
     data: {
@@ -120,7 +128,10 @@ test('administrator cycle: login → create → QR → manifest → new story �
     data: { at: `${tomorrow}T12:00:00`, timezone: 'Asia/Yekaterinburg' },
   })
   expect(simulation.ok(), await simulation.text()).toBeTruthy()
-  expect((await simulation.json()).video_id).toBe(newVideo.id)
+  const simulated = await simulation.json()
+  expect(simulated.video_id).toBe(newVideo.id)
+  expect(simulated.source).toBe('date_rule')
+  expect(simulated.mutated).toBe(false)
 
   // The QR/UUID/public link are immutable across all edits.
   const finalDetail = await page.request.get(`/api/ar-content/${content.id}`)
