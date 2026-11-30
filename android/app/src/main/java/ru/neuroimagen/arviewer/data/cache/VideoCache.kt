@@ -1,3 +1,4 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
 package ru.neuroimagen.arviewer.data.cache
 
 import android.content.Context

@@ -30,7 +30,7 @@
         android:padding="12dp"
         android:scaleType="center"
         android:src="@drawable/ic_arrow_back"
-        android:tint="@android:color/white" />
+        app:tint="@android:color/white" />
 
     <!-- Floating-mode audio button appears only while the video is detached. -->
     <ImageButton
@@ -69,7 +69,7 @@
             android:padding="12dp"
             android:scaleType="center"
             android:src="@drawable/ic_camera"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/button_record_video"
@@ -81,7 +81,7 @@
             android:padding="12dp"
             android:scaleType="center"
             android:src="@drawable/ic_videocam"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
 
         <ImageButton
             android:id="@+id/button_record_quality"
@@ -93,7 +93,7 @@
             android:padding="12dp"
             android:scaleType="center"
             android:src="@drawable/ic_record_quality"
-            android:tint="@android:color/white" />
+            app:tint="@android:color/white" />
     </LinearLayout>
 
     <TextView

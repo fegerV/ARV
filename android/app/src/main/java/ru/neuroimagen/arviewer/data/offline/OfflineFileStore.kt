@@ -2,9 +2,6 @@ package ru.neuroimagen.arviewer.data.offline
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -36,25 +33,28 @@ class OfflineFileStore(private val root: File) {
 
     fun indexFile(): File = File(root, "saved_codes.json")
 
-    /** Completes a download atomically: rename only after full verification. */
+    /**
+     * Completes a download atomically: rename only after full verification.
+     * `File.renameTo` is available on API 24; Java NIO Files.move is not.
+     * Deleting the target is a last-resort fallback only — a failed rename
+     * would otherwise destroy the previously published file.
+     */
     fun commit(part: File, target: File): Boolean {
         if (!part.exists()) return false
-        return try {
-            Files.move(
-                part.toPath(), target.toPath(),
-                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE,
-            )
-            true
-        } catch (_: AtomicMoveNotSupportedException) {
-            try {
-                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                true
-            } catch (_: IOException) {
-                false
-            }
-        } catch (_: IOException) {
-            false
+        if (part.renameTo(target)) return true
+        // Some filesystems refuse rename over an existing file. Preserve the
+        // old file until the replacement is in place, then swap via a backup.
+        val backup = File(target.parentFile, "${target.name}.old")
+        if (target.exists()) {
+            if (backup.exists() && !backup.delete()) return false
+            if (!target.renameTo(backup)) return false
         }
+        if (!part.renameTo(target)) {
+            if (backup.exists()) backup.renameTo(target)
+            return false
+        }
+        if (backup.exists()) backup.delete()
+        return true
     }
 
     fun discard(target: File) {

@@ -1,4 +1,5 @@
-﻿package ru.neuroimagen.arviewer
+﻿@file:OptIn(androidx.camera.core.ExperimentalGetImage::class)
+package ru.neuroimagen.arviewer
 
 import android.Manifest
 import android.content.Intent

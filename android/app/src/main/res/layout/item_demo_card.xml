@@ -71,7 +71,7 @@
                 android:contentDescription="@string/demo_save_image"
                 android:padding="10dp"
                 android:src="@drawable/ic_download"
-                android:tint="@color/primary" />
+                app:tint="@color/primary" />
 
             <ImageButton
                 android:id="@+id/button_share_marker"
@@ -82,7 +82,7 @@
                 android:contentDescription="@string/demo_share"
                 android:padding="10dp"
                 android:src="@drawable/ic_share"
-                android:tint="@color/primary" />
+                app:tint="@color/primary" />
 
         </LinearLayout>
 
