@@ -17,6 +17,9 @@ Runtime/test candidate: `92c897f063b5e8b3e69608a537fbe53f35fb4a99`.
 Android artifacts: [signed APK](https://github.com/fegerV/ARV/actions/runs/46533039759/artifacts/15432484774),
 [signed AAB](https://github.com/fegerV/ARV/actions/runs/46533039759/artifacts/15432534811).
 Final branch checks and any subsequent artifact builds are linked from the PR.
+The shared mobile workflow's iOS runner label was moved from retired `macos-14`
+to supported `macos-15` after GitHub cancelled the old runner configuration;
+this changes CI infrastructure only, not iOS application code.
 
 The browser journey covers login, real photo/video upload, QR PNG/SVG, Viewer
 Manifest, an additional video explicitly enabled for scheduling, a date rule and
