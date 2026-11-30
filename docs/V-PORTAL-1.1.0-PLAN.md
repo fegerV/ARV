@@ -46,3 +46,5 @@ camera away → floating mode + audio button → back to marker → resume → r
 after phone reboot.
 
 See `docs/OFFLINE-CONTENT-ARCHITECTURE.md` for storage/versioning semantics.
+Deployment steps: `docs/SERVER_DEPLOY_CHECKLIST.md`. Physical acceptance:
+`docs/VPORTAL_110_PHYSICAL_TEST.md`.

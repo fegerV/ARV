@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### V-Portal 1.1.0 (Android, в работе)
 
+- Добавлены чек-листы: `docs/SERVER_DEPLOY_CHECKLIST.md` (обновление сервера)
+  и `docs/VPORTAL_110_PHYSICAL_TEST.md` (физическая приёмка офлайн-режима).
+
 - Безопасные ошибки: пользовательские сообщения строятся только из строковых
   ресурсов; URL/IP/HTTP-коды/тексты исключений удалены из UI, добавлен
   `LogRedactor` для логов.
