@@ -10,6 +10,7 @@ on:
       - "app/**"
       - "admin-frontend/**"
       - "alembic/**"
+      - "scripts/testing/verify_release_smoke.py"
       - ".github/workflows/docker-smoke.yml"
   pull_request:
     branches: [main, develop]
@@ -20,6 +21,7 @@ on:
       - "app/**"
       - "admin-frontend/**"
       - "alembic/**"
+      - "scripts/testing/verify_release_smoke.py"
       - ".github/workflows/docker-smoke.yml"
   workflow_dispatch:
 
@@ -64,6 +66,7 @@ jobs:
       - name: Fresh database deployment
         run: |
           docker run -d --name arv-ci -p 8000:8000 --add-host host.docker.internal:host-gateway \
+            -v arv-ci-media:/app/storage \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_ci \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
             -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
@@ -109,9 +112,7 @@ jobs:
           print('manifest v1 OK')
           PY
           CID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["id"])')
-          curl -fsS "http://127.0.0.1:8000/api/ar-content/$CID/qr-code.svg" | grep -q '<svg'
-          QR_PNG=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["qr_code_url"])')
-          curl -fsS -o /dev/null "http://127.0.0.1:8000$QR_PNG"
+          curl -fsS -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8000/api/ar-content/$CID/qr-code.svg" | grep -q '<svg'
           docker exec arv-ci ffmpeg -version | head -1
           docker exec arv-ci alembic current | tail -1
 
@@ -128,16 +129,22 @@ jobs:
           docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_ci -c \
             "SELECT status, count(*) FROM media_jobs GROUP BY status"
           test "${DONE:-0}" -ge 1
+          CID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["id"])')
+          python3 scripts/testing/verify_release_smoke.py http://127.0.0.1:8000 "$CID" /tmp/arv-snapshot.json --capture
 
       # ------------------------------------------------------------------
       # 2) Backup + restore into a separate database.
       # ------------------------------------------------------------------
       - name: Backup and restore
         run: |
+          docker exec arv-ci tar -C /app/storage -cf - . > /tmp/arv-media.tar
+          docker run --rm -i --user root -v arv-restore-media:/restore --entrypoint sh arv:ci \
+            -c 'tar -C /restore -xf - && chown -R appuser:appuser /restore' < /tmp/arv-media.tar
           docker exec -e PGPASSWORD=postgres arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_ci > /tmp/arv-ci.dump
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_restore
           docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_restore < /tmp/arv-ci.dump
           docker run -d --name arv-ci-restore -p 8002:8000 --add-host host.docker.internal:host-gateway \
+            -v arv-restore-media:/app/storage \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_restore \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
             -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
@@ -153,6 +160,8 @@ jobs:
       # ------------------------------------------------------------------
       - name: Upgrade previous schema
         run: |
+          docker run --rm -i --user root -v arv-upgrade-media:/restore --entrypoint sh arv:ci \
+            -c 'tar -C /restore -xf - && chown -R appuser:appuser /restore' < /tmp/arv-media.tar
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_old
           docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_old < /tmp/arv-ci.dump
           docker exec -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_old \
@@ -161,6 +170,7 @@ jobs:
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_upgrade
           docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci-old.dump
           docker run -d --name arv-ci-upgrade -p 8001:8000 --add-host host.docker.internal:host-gateway \
+            -v arv-upgrade-media:/app/storage \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_upgrade \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
             -e SECRET_KEY=ci-test-secret-key-at-least-32-characters \
@@ -170,8 +180,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then break; fi
             sleep 1
           done
-          docker exec arv-ci-upgrade alembic current | grep 20261129_1000_add_analytics_event_id
-          docker exec arv-ci-upgrade alembic heads | grep 20261129_1000_add_analytics_event_id
+          docker exec arv-ci-upgrade alembic current | grep 20261201_1000_nullable_vs_legacy
+          docker exec arv-ci-upgrade alembic heads | grep 20261201_1000_nullable_vs_legacy
           docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_upgrade -Atc \
             "SELECT count(*) FROM pg_indexes WHERE indexname='uq_media_jobs_live'" | grep -qx 1
 
@@ -194,10 +204,12 @@ jobs:
           src = json.load(open('/tmp/arv-ci-content.json'))
           detail = json.load(open('/tmp/arv-detail.json'))
           assert detail['unique_id'] == src['public_link'].split('/')[-1]
-          assert detail['public_link'] == src['public_link']
+          from urllib.parse import urljoin
+          assert urljoin('http://localhost:8000', detail['public_url'] or detail['unique_link']) == urljoin('http://localhost:8000', src['public_link'])
           assert len(json.load(open('/tmp/arv-videos.json'))) >= 1
           print('data preserved')
           PY
+            python3 scripts/testing/verify_release_smoke.py "http://127.0.0.1:$PORT" "$CID" /tmp/arv-snapshot.json
           done
 
       - name: Dump logs on failure

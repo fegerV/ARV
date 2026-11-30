@@ -77,8 +77,9 @@ test('administrator cycle: login → create → QR → manifest → new story �
   // produced "Invalid unique_id format" when the link had a trailing slash.
   const uniqueId = String(content.unique_id)
   expect(uniqueId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
-  expect(content.public_link).toBeTruthy()
-  expect(String(content.public_link)).toContain(uniqueId)
+  expect(content.public_url || content.unique_link).toBeTruthy()
+  const publicUrl = new URL(content.public_url || content.unique_link, page.url()).href
+  expect(publicUrl).toContain(uniqueId)
   const manifest = await page.request.get(`/api/viewer/ar/${uniqueId}/manifest`)
   expect(manifest.ok(), await manifest.text()).toBeTruthy()
   const firstManifest = await manifest.json()
@@ -126,5 +127,6 @@ test('administrator cycle: login → create → QR → manifest → new story �
   expect(finalDetail.ok()).toBeTruthy()
   const after = await finalDetail.json()
   expect(after.unique_id).toBe(uniqueId)
-  expect(after.public_link).toBe(content.public_link)
+  expect(after.public_url || after.unique_link).toBeTruthy()
+  expect(new URL(after.public_url || after.unique_link, page.url()).href).toBe(publicUrl)
 })
