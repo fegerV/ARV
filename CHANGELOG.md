@@ -4,6 +4,24 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Устранение блокирующих ошибок (2026-11-30)
+
+- `FullFileDownloader`: корректный цикл попыток (403→refresh→новый запрос),
+  проверка Content-Range, отказ публикации после неудачного HTTP-ответа,
+  атомарная замена через `Files.move` без удаления предыдущего файла.
+- `LogRedactor`: раздельные тесты для URL/email/UUID/секретов/IP/исключений;
+  технические данные в логи, пользовательский UI — только строки ресурсов.
+- `get_videos_with_active_schedules()`: GROUP BY подзапрос вместо
+  `SELECT DISTINCT … ORDER BY` по колонке join — совместимо с PostgreSQL;
+  добавлены PostgreSQL integration-тесты расписаний и manifest.
+- Android CI: assembleRelease, jarsigner+bundletool для AAB, apksigner для APK,
+  без `|| true`/`tail`; debug APK + test/lint reports всегда публикуются.
+- Playwright CI: production Vue bundle через artifact, проверка index/assets,
+  login/bootstrap/QA-проекта, сохранение report/screenshot/trace/server log.
+- Docker smoke: `--exit-on-error` для pg_restore, проверка media jobs,
+  manifest v1/заголовков/QR PNG, head-миграции и сохранности расписаний.
+- Инструкции деплоя разделены на systemd/Nginx/venv и production Docker.
+
 ### V-Portal 1.1.0 (Android, в работе)
 
 - Добавлен ручной workflow `Android build (manual / release)` для сборки APK

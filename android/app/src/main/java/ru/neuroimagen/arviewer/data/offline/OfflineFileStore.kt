@@ -1,6 +1,10 @@
 package ru.neuroimagen.arviewer.data.offline
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -35,8 +39,22 @@ class OfflineFileStore(private val root: File) {
     /** Completes a download atomically: rename only after full verification. */
     fun commit(part: File, target: File): Boolean {
         if (!part.exists()) return false
-        if (target.exists() && !target.delete()) return false
-        return part.renameTo(target)
+        return try {
+            Files.move(
+                part.toPath(), target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE,
+            )
+            true
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            } catch (_: IOException) {
+                false
+            }
+        } catch (_: IOException) {
+            false
+        }
     }
 
     fun discard(target: File) {

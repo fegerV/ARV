@@ -2,7 +2,7 @@ from datetime import datetime, date, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import or_, select, and_
+from sqlalchemy import func, or_, select, and_
 from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 import random
@@ -148,18 +148,35 @@ async def get_videos_with_active_schedules(ar_content_id: int, db: AsyncSession,
     # A scheduling window is only playable if the video's subscription is
     # still valid, and overlapping windows must resolve deterministically
     # instead of relying on whatever row the database happens to return first.
-    stmt = select(Video).distinct().join(VideoSchedule).where(
-        and_(
-            Video.ar_content_id == ar_content_id,
-            Video.is_active.is_(True),
-            or_(Video.subscription_end.is_(None), Video.subscription_end > now),
+    # One row per video with the earliest *active* window start. GROUP BY
+    # (instead of SELECT DISTINCT over joined windows) keeps ORDER BY legal on
+    # PostgreSQL and removes duplicates from overlapping windows.
+    active_windows = (
+        select(
+            VideoSchedule.video_id.label("video_id"),
+            func.min(VideoSchedule.start_time).label("earliest_start_time"),
+        )
+        .where(
             VideoSchedule.start_time.isnot(None),
             VideoSchedule.end_time.isnot(None),
             VideoSchedule.start_time <= now,
             VideoSchedule.end_time >= now,
-            VideoSchedule.status == "active"
+            VideoSchedule.status == "active",
         )
-    ).order_by(VideoSchedule.start_time.asc(), Video.id.asc())
+        .group_by(VideoSchedule.video_id)
+        .subquery("active_windows")
+    )
+
+    stmt = (
+        select(Video)
+        .join(active_windows, active_windows.c.video_id == Video.id)
+        .where(
+            Video.ar_content_id == ar_content_id,
+            Video.is_active.is_(True),
+            or_(Video.subscription_end.is_(None), Video.subscription_end > now),
+        )
+        .order_by(active_windows.c.earliest_start_time.asc(), Video.id.asc())
+    )
 
     result = await db.execute(stmt)
     return list(result.scalars().all())

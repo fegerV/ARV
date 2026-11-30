@@ -1,3 +1,4 @@
+# DEVELOPMENT ONLY (auto-loaded DEBUG + hot reload). Never deploy this file.
 # Development overrides for docker-compose.yml
 # Automatically loaded when running `docker compose up` without -f flag
 

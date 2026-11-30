@@ -326,13 +326,17 @@ sudo -u arv bash -c 'cd /opt/arv/app && npm ci && npm run build:css'
 sudo systemctl restart arv
 ```
 
-## Docker Compose (альтернативный вариант)
+## Docker Compose (только production)
 
-```bash
-cp .env.example .env.production
-# Настройте переменные окружения
-docker compose up -d --build
-```
+Используйте `Dockerfile` и явный production compose-файл по
+[`DEPLOY_DOCKER_PRODUCTION.md`](DEPLOY_DOCKER_PRODUCTION.md). Скопируйте
+`.env.production.example` в `.env.production`, замените все `CHANGE_ME_*` и
+убедитесь, что `DATABASE_URL` указывает на хост `postgres`, а не `localhost`.
+
+**Запрещено** для production: `Dockerfile.dev`, `docker-compose.yml` вместе с
+`docker-compose.override.yml`, `uvicorn --reload`, `npm run dev` и
+`npm run build -- --watch` (Vite watch). Для хостового варианта см.
+[`DEPLOY_SYSTEMD_NGINX_VENV.md`](DEPLOY_SYSTEMD_NGINX_VENV.md).
 
 ## Мониторинг и логи
 

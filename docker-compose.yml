@@ -5,6 +5,7 @@ networks:
       config:
         - subnet: 172.20.0.0/16
 
+# DEVELOPMENT ONLY — never use for production. See docs/DEPLOY_DOCKER_PRODUCTION.md
 services:
   admin_frontend:
     image: node:24-alpine

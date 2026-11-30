@@ -62,6 +62,14 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Upload production Admin v2 bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-admin-v2
+          path: static/admin-v2
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Unit tests
         run: npm test
 
@@ -96,6 +104,12 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
+      - name: Download production Admin v2 bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: static-admin-v2
+          path: static/admin-v2
+
       - name: Migrate disposable SQLite database
         working-directory: ${{ github.workspace }}
         run: |
@@ -110,25 +124,46 @@ jobs:
           set -a
           . ./.env.test
           set +a
-          nohup python scripts/servers/run_admin_test_server.py > /tmp/arv-e2e-server.log 2>&1 &
+          nohup python scripts/servers/run_admin_test_server.py > "$GITHUB_WORKSPACE/arv-e2e-server.log" 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/api/health > /dev/null; then break; fi
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/api/health
 
-      - name: Seed QA project for the default company
+      - name: Verify production Admin v2 bundle is served
         working-directory: ${{ github.workspace }}
         run: |
-          set -a
-          . ./.env.test
-          set +a
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re, urllib.request
+          index = pathlib.Path('static/admin-v2/index.html')
+          assert index.is_file() and index.stat().st_size > 0, 'index.html missing'
+          html = index.read_text(encoding='utf-8')
+          assets = re.findall(r'(?:src|href)="(/static/admin-v2/assets/[^"]+)"', html)
+          assert assets, 'no /static/admin-v2/assets/* references in index.html'
+          for url in ['/admin-v2', '/admin-v2/content', *assets]:
+              with urllib.request.urlopen('http://127.0.0.1:8000' + url) as r:
+                  assert r.status == 200, (url, r.status)
+          print('production admin-v2 bundle served')
+          PY
+
+      - name: Verify login, bootstrap and seeded QA data
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
           TOKEN=$(curl -fsS -X POST http://127.0.0.1:8000/api/auth/login \
             -d username=admin@vertexar.com -d password=admin123 |
             python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
-          curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
-            -H 'Content-Type: application/json' http://127.0.0.1:8000/api/projects \
-            -d '{"company_id":1,"name":"E2E QA","status":"active"}'
+          curl -fsS -H "Authorization: Bearer $TOKEN" \
+            http://127.0.0.1:8000/api/admin-v2/bootstrap |
+            python3 -c 'import json,sys;assert json.load(sys.stdin)["flags"]["admin_v2"] is True;print("bootstrap OK")'
+          curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -X POST http://127.0.0.1:8000/api/projects \
+            -d '{"company_id":1,"name":"E2E QA","status":"active"}' > /dev/null
+          curl -fsS -H "Authorization: Bearer $TOKEN" \
+            "http://127.0.0.1:8000/api/admin-v2/options/projects?company_id=1" |
+            python3 -c 'import json,sys;items=json.load(sys.stdin)["items"];assert any(p["name"]=="E2E QA" for p in items), items;print("QA project seeded")'
 
       - name: Playwright critical journey
         env:
@@ -139,5 +174,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-report
-          path: admin-frontend/playwright-report/
+          name: playwright-evidence
+          path: |
+            admin-frontend/playwright-report/
+            admin-frontend/test-results/
+            arv-e2e-server.log
+          if-no-files-found: warn
+          retention-days: 14

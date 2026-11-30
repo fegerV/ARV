@@ -1,15 +1,15 @@
 name: Android build (manual / release)
 
-# Dedicated, manually triggerable build for V-Portal 1.1.0.
-# Produces a debug APK always and a signed release AAB when signing secrets
-# are configured. Verification uses apksigner from the Android build-tools.
+# Manually triggerable build for V-Portal 1.1.0.
+# Always: unit tests, lint, debug APK.
+# With signing secrets: signed release APK and signed release AAB, both verified.
 on:
   workflow_dispatch:
     inputs:
       build_type:
         description: "What to build"
         required: true
-        default: apk
+        default: both
         type: choice
         options: [apk, aab, both]
 
@@ -66,10 +66,22 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
 
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-lint-reports
+          path: |
+            android/app/build/test-results/testDebugUnitTest
+            android/app/build/reports/tests/testDebugUnitTest
+            android/app/build/reports/lint-results-debug.html
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Build debug APK
-        if: inputs.build_type != 'aab'
         run: |
           cd android
+          chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Prepare signing
@@ -81,39 +93,78 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::error::Signing secrets are not configured; cannot build a signed AAB"
-            exit 1
-          fi
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing Android signing secret: $name"
+              exit 1
+            fi
+          done
           cd android/app
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > release.keystore
-          printf "storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+          printf 'storeFile=release.keystore\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
           test -s release.keystore
+          keytool -list -keystore release.keystore -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
 
-      - name: Build signed release AAB
+      - name: Build signed release APK
         if: inputs.build_type != 'apk'
         run: |
+          set -euo pipefail
+          cd android
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify signed release APK with apksigner
+        if: inputs.build_type != 'apk'
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Build signed release AAB
+        if: inputs.build_type == 'aab' || inputs.build_type == 'both'
+        run: |
+          set -euo pipefail
           cd android
           ./gradlew bundleRelease --no-daemon --stacktrace
 
-      - name: Verify signed AAB
-        if: inputs.build_type != 'apk'
+      - name: Verify signed release AAB with jarsigner and bundletool
+        if: inputs.build_type == 'aab' || inputs.build_type == 'both'
+        env:
+          BUNDLETOOL_VERSION: "1.17.2"
         run: |
           set -euo pipefail
           AAB=android/app/build/outputs/bundle/release/app-release.aab
           test -s "$AAB"
-          # apksigner validates the signing block of the APK inside the bundle.
-          ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$AAB" || true
-          unzip -l "$AAB" | grep -E 'Base.apk|manifest/AndroidManifest.xml' | head -5
+          unzip -t "$AAB" > /dev/null
+          jarsigner -verify -certs "$AAB"
+          curl -fsSL -o "$RUNNER_TEMP/bundletool.jar" \
+            "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
 
-      - name: Upload artifacts
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: vportal-1.1.0-${{ inputs.build_type }}
-          path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/bundle/release/app-release.aab
-          if-no-files-found: ignore
+          name: vportal-1.1.0-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload signed release APK
+        if: inputs.build_type != 'apk'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vportal-1.1.0-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload signed release AAB
+        if: inputs.build_type == 'aab' || inputs.build_type == 'both'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vportal-1.1.0-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
           retention-days: 90

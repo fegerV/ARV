@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -14,6 +15,19 @@ import java.io.IOException
  * after size/checksum verification. Supports HTTP Range resume and cancellation.
  */
 class FullFileDownloader(private val client: OkHttpClient) {
+
+    private sealed interface Outcome {
+        /** Body completely written to the part file; safe to verify and publish. */
+        data class Written(val total: Long?) : Outcome()
+        /** URL expired: refresh succeeded, retry with a clean part. */
+        data class Refresh(val url: String) : Outcome()
+        /** Transient failure: bounded retry with backoff. */
+        data object Retry : Outcome()
+        /** Range response unusable: drop .part and restart from byte 0. */
+        data object Restart : Outcome()
+        /** Permanent failure: no publish, no further requests. */
+        data object Fatal : Outcome()
+    }
 
     suspend fun download(
         initialUrl: String,
@@ -28,66 +42,162 @@ class FullFileDownloader(private val client: OkHttpClient) {
     ): Boolean = withContext(Dispatchers.IO) {
         var url = initialUrl
         var refreshed = false
+        var discardPartNext = false
+        var requests = 0
 
-        repeat(maxAttempts) { attempt ->
+        downloadLoop@ while (requests < maxAttempts) {
             if (isCancelled()) return@withContext false
-            try {
-                val offset = if (part.exists()) part.length() else 0L
-                val request = Request.Builder()
-                    .url(url)
-                    .apply { if (offset > 0) header("Range", "bytes=$offset-") }
-                    .build()
 
-                client.newCall(request).execute().use { response ->
-                    when (response.code) {
-                        403 -> {
-                            if (!refreshed) {
-                                refreshUrl()?.let { fresh ->
-                                    url = fresh
-                                    refreshed = true
-                                    return@use
-                                }
-                            }
-                            return@withContext false
-                        }
-                        200, 206 -> {
-                            val body = response.body ?: return@withContext false
-                            val append = response.code == 206 && offset > 0
-                            val contentLength = body.contentLength().takeIf { it > 0 }?.let {
-                                if (append) offset + it else it
-                            }
-                            if (!append && part.exists() && !part.delete()) return@withContext false
+            if (discardPartNext) {
+                discardPartNext = false
+                if (part.exists() && !part.delete()) return@withContext false
+            }
 
-                            FileOutputStream(part, append).use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var received = if (append) offset else 0L
-                                body.byteStream().use { input ->
-                                    while (true) {
-                                        if (isCancelled()) return@withContext false
-                                        val read = input.read(buffer)
-                                        if (read <= 0) break
-                                        output.write(buffer, 0, read)
-                                        received += read
-                                        onProgress(received, contentLength)
-                                    }
-                                }
-                                output.flush()
-                            }
-                        }
-                        else -> {
-                            if (attempt == maxAttempts - 1) return@withContext false
-                            return@use
-                        }
+            val offset = if (part.exists()) part.length() else 0L
+            requests++
+
+            val outcome: Outcome = try {
+                requestOnce(
+                    url = url,
+                    part = part,
+                    offset = offset,
+                    expectedSize = expectedSize,
+                    onProgress = onProgress,
+                    isCancelled = isCancelled,
+                    canRefresh = !refreshed,
+                    refreshUrl = refreshUrl,
+                )
+            } catch (_: IOException) {
+                Outcome.Retry
+            }
+
+            when (outcome) {
+                is Outcome.Written -> {
+                    if (isCancelled()) return@withContext false
+                    if (!OfflineFileStore.matches(part, expectedSize, expectedChecksum)) {
+                        part.delete()
+                        return@withContext false
                     }
+                    return@withContext OfflineFileStore(root = target.parentFile!!)
+                        .commit(part, target)
                 }
 
-                if (!OfflineFileStore.matches(part, expectedSize, expectedChecksum)) return@withContext false
-                return@withContext OfflineFileStore(root = target.parentFile!!).commit(part, target)
-            } catch (cause: IOException) {
-                if (attempt == maxAttempts - 1) return@withContext false
-                delay(300L * (attempt + 1))
+                is Outcome.Refresh -> {
+                    if (refreshed) return@withContext false
+                    refreshed = true
+                    url = outcome.url
+                    discardPartNext = true
+                    continue@downloadLoop
+                }
+
+                Outcome.Retry -> {
+                    if (requests >= maxAttempts) return@withContext false
+                    delay(300L * requests)
+                }
+
+                Outcome.Restart -> {
+                    if (part.exists() && !part.delete()) return@withContext false
+                    if (requests >= maxAttempts) return@withContext false
+                }
+
+                Outcome.Fatal -> return@withContext false
             }
         }
         false
+    }
+
+    private suspend fun requestOnce(
+        url: String,
+        part: File,
+        offset: Long,
+        expectedSize: Long?,
+        onProgress: (Long, Long?) -> Unit,
+        isCancelled: () -> Boolean,
+        canRefresh: Boolean,
+        refreshUrl: suspend () -> String?,
+    ): Outcome {
+        val request = Request.Builder()
+            .url(url)
+            .apply { if (offset > 0) header("Range", "bytes=$offset-") }
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            when (response.code) {
+                401, 403 -> {
+                    if (!canRefresh) return Outcome.Fatal
+                    val fresh = refreshUrl() ?: return Outcome.Fatal
+                    return Outcome.Refresh(fresh)
+                }
+
+                429, in 500..599 -> return Outcome.Retry
+
+                200 -> {
+                    if (part.exists() && !part.delete()) return Outcome.Fatal
+                    return write(response, part, 0L, false, onProgress, isCancelled)
+                }
+
+                206 -> {
+                    val (start, end, total) = response.header("Content-Range")
+                        ?.let(::parseContentRange)
+                        ?: return Outcome.Restart
+                    val bodyLength = response.body?.contentLength()?.takeIf { it >= 0 }
+
+                    if (start != offset) return Outcome.Restart
+                    if (bodyLength != null && end - start + 1L != bodyLength) return Outcome.Restart
+                    if (expectedSize != null && total > 0 && total != expectedSize) return Outcome.Fatal
+
+                    val append = start > 0
+                    if (!append && part.exists() && !part.delete()) return Outcome.Fatal
+                    return write(response, part, start, append, onProgress, isCancelled)
+                }
+
+                else -> return Outcome.Fatal
+            }
+        }
+    }
+
+    private fun write(
+        response: Response,
+        part: File,
+        startAt: Long,
+        append: Boolean,
+        onProgress: (Long, Long?) -> Unit,
+        isCancelled: () -> Boolean,
+    ): Outcome {
+        val body = response.body ?: return Outcome.Fatal
+        val knownLength = body.contentLength().takeIf { it >= 0 }
+        val total = if (knownLength != null) startAt + knownLength else null
+
+        FileOutputStream(part, append).use { output ->
+            body.byteStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var received = startAt
+                while (true) {
+                    if (isCancelled()) return Outcome.Fatal
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    output.write(buffer, 0, read)
+                    received += read
+                    onProgress(received, total)
+                }
+            }
+            output.flush()
+        }
+        return Outcome.Written(total)
+    }
+
+    private companion object {
+        private val CONTENT_RANGE =
+            Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
+
+        private fun parseContentRange(header: String): Triple<Long, Long, Long>? {
+            val match = CONTENT_RANGE.matchEntire(header.trim()) ?: return null
+            val start = match.groupValues[1].toLong()
+            val end = match.groupValues[2].toLong()
+            if (end < start) return null
+            val total = if (match.groupValues[3] == "*") -1L else match.groupValues[3].toLong()
+            return Triple(start, end, total)
+        }
     }
 }

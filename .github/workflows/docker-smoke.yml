@@ -94,10 +94,40 @@ jobs:
             -F photo_file=@test_data/valid_test_image.png -F video_file=@test_data/test_video.mp4 \
             "http://127.0.0.1:8000/api/companies/$COMPANY/projects/$PROJECT/ar-content" > /tmp/arv-ci-content.json
           UUID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["public_link"].split("/")[-1])')
-          curl -fsS "http://127.0.0.1:8000/api/viewer/ar/$UUID/manifest" |
-            python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["manifest_version"] and d["video"]["id"]>0;print("manifest OK")'
+          curl -fsS -D /tmp/arv-ci-manifest.headers \
+            "http://127.0.0.1:8000/api/viewer/ar/$UUID/manifest" > /tmp/arv-ci-manifest.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/arv-ci-manifest.json'))
+          assert d['manifest_version'] == '1'
+          assert d['unique_id'] and d['order_number'] and d['status'] and d['expires_at']
+          assert d['marker_image_url'] and d['photo_url'] and d['video']['id'] > 0
+          assert d['video']['video_url']
+          h = open('/tmp/arv-ci-manifest.headers').read().lower()
+          assert 'etag: w/"' in h and 'x-manifest-version: 1' in h
+          assert 'cache-control: private, no-store' in h
+          print('manifest v1 OK')
+          PY
+          CID=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["id"])')
+          curl -fsS "http://127.0.0.1:8000/api/ar-content/$CID/qr-code.svg" | grep -q '<svg'
+          QR_PNG=$(python3 -c 'import json;print(json.load(open("/tmp/arv-ci-content.json"))["qr_code_url"])')
+          curl -fsS -o /dev/null "http://127.0.0.1:8000$QR_PNG"
           docker exec arv-ci ffmpeg -version | head -1
           docker exec arv-ci alembic current | tail -1
+
+      - name: Verify media jobs drained
+        run: |
+          set -euo pipefail
+          DONE=0
+          for i in $(seq 1 60); do
+            DONE=$(docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_ci -Atc \
+              "SELECT count(*) FROM media_jobs WHERE status='done'" | tr -d '[:space:]')
+            if [ "${DONE:-0}" -ge 1 ]; then break; fi
+            sleep 1
+          done
+          docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_ci -c \
+            "SELECT status, count(*) FROM media_jobs GROUP BY status"
+          test "${DONE:-0}" -ge 1
 
       # ------------------------------------------------------------------
       # 2) Backup + restore into a separate database.
@@ -106,7 +136,7 @@ jobs:
         run: |
           docker exec -e PGPASSWORD=postgres arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_ci > /tmp/arv-ci.dump
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_restore
-          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_restore < /tmp/arv-ci.dump
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_restore < /tmp/arv-ci.dump
           docker run -d --name arv-ci-restore -p 8002:8000 --add-host host.docker.internal:host-gateway \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_restore \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
@@ -124,12 +154,12 @@ jobs:
       - name: Upgrade previous schema
         run: |
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_old
-          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_old < /tmp/arv-ci.dump
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_old < /tmp/arv-ci.dump
           docker exec -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_old \
             arv-ci alembic downgrade 20260914_1400_backup_verification
           docker exec -e PGPASSWORD=postgres arv-ci pg_dump -Fc -U postgres -h host.docker.internal vertex_ar_old > /tmp/arv-ci-old.dump
           docker exec -e PGPASSWORD=postgres arv-ci createdb -U postgres -h host.docker.internal vertex_ar_upgrade
-          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci-old.dump
+          docker exec -e PGPASSWORD=postgres -i arv-ci pg_restore --exit-on-error --no-owner --no-privileges -U postgres -h host.docker.internal -d vertex_ar_upgrade < /tmp/arv-ci-old.dump
           docker run -d --name arv-ci-upgrade -p 8001:8000 --add-host host.docker.internal:host-gateway \
             -e DATABASE_URL=postgresql+asyncpg://postgres:postgres@host.docker.internal:5432/vertex_ar_upgrade \
             -e REDIS_URL=redis://host.docker.internal:6379/0 \
@@ -140,7 +170,10 @@ jobs:
             if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then break; fi
             sleep 1
           done
-          docker exec arv-ci-upgrade alembic current | grep 20261128_1300_extend_media_jobs
+          docker exec arv-ci-upgrade alembic current | grep 20261129_1000_add_analytics_event_id
+          docker exec arv-ci-upgrade alembic heads | grep 20261129_1000_add_analytics_event_id
+          docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_upgrade -Atc \
+            "SELECT count(*) FROM pg_indexes WHERE indexname='uq_media_jobs_live'" | grep -qx 1
 
       # ------------------------------------------------------------------
       # 4) AR object, QR, UUID, video and schedule preservation.

@@ -1,0 +1,134 @@
+"""PostgreSQL integration checks for the viewer playback resolver.
+
+Skipped unless TEST_DATABASE_URL points at a disposable PostgreSQL database.
+These tests exercise real SQL: sqlite tolerated SELECT DISTINCT + ORDER BY over
+a joined column, PostgreSQL did not.
+"""
+
+import asyncio
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.models.ar_content import ARContent
+from app.models.company import Company
+from app.models.project import Project
+from app.models.video import Video
+from app.models.video_schedule import VideoSchedule
+from app.services import video_scheduler
+
+PG_URL = os.getenv("TEST_DATABASE_URL")
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(not PG_URL, reason="TEST_DATABASE_URL required"),
+]
+
+NOW = datetime(2026, 3, 29, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(scope="session")
+def pg_engine():
+    env = dict(os.environ, DATABASE_URL=PG_URL)
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        env=env, check=True, capture_output=True, text=True,
+    )
+    engine = create_async_engine(PG_URL, poolclass=NullPool)
+    yield engine
+    asyncio.run(engine.dispose())
+
+
+@pytest.fixture
+async def pg_factory(pg_engine):
+    async with pg_engine.begin() as connection:
+        await connection.exec_driver_sql(
+            "TRUNCATE media_jobs, video_schedules, video_rotation_schedules, "
+            "ar_content, videos, projects, companies RESTART IDENTITY CASCADE"
+        )
+    factory = async_sessionmaker(pg_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(Company(id=1, name="QA", slug="qa"))
+        session.add(Project(id=1, name="P", company_id=1))
+        for content_id in (1, 2):
+            session.add(ARContent(
+                id=content_id, project_id=1, company_id=1,
+                order_number=f"QA-{content_id}", unique_id=str(uuid4()),
+                status="ready", duration_years=1,
+            ))
+        await session.commit()
+    yield factory
+
+
+async def _add_video(session, video_id, *, content_id=1, active=True, expired=False):
+    session.add(Video(
+        id=video_id, ar_content_id=content_id, filename=f"v{video_id}.mp4",
+        video_url=f"/v/{video_id}.mp4", is_active=active, status="ready",
+        subscription_end=(NOW - timedelta(days=1)).replace(tzinfo=None) if expired else None,
+    ))
+    await session.flush()
+
+
+async def _add_window(session, video_id, start, end, status="active"):
+    session.add(VideoSchedule(
+        video_id=video_id, start_time=start, end_time=end,
+        status=status,
+    ))
+
+
+@pytest.mark.asyncio
+async def test_schedules_dedupe_order_and_filters(pg_factory):
+    async with pg_factory() as session:
+        await _add_video(session, 10)
+        await _add_video(session, 11)
+        await _add_video(session, 12, active=False)
+        await _add_video(session, 13, expired=True)
+        await _add_video(session, 14)
+        await _add_video(session, 15)
+        await _add_video(session, 16)
+        await _add_video(session, 20, content_id=2)
+
+        # video 10: two overlapping active windows; earliest starts 10:00.
+        await _add_window(session, 10, NOW - timedelta(hours=2), NOW + timedelta(hours=2))
+        await _add_window(session, 10, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+        await _add_window(session, 11, NOW - timedelta(minutes=30), NOW + timedelta(hours=1))
+        await _add_window(session, 12, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+        await _add_window(session, 13, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+        await _add_window(session, 14, NOW - timedelta(hours=1), NOW + timedelta(hours=1), "inactive")
+        await _add_window(session, 15, NOW - timedelta(hours=3), NOW - timedelta(hours=1))
+        await _add_window(session, 16, NOW + timedelta(hours=1), NOW + timedelta(hours=3))
+        await _add_window(session, 20, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+        await session.commit()
+
+    async with pg_factory() as session:
+        videos = await video_scheduler.get_videos_with_active_schedules(1, session, NOW)
+        ids = [video.id for video in videos]
+        assert ids == [10, 11]
+        assert len(ids) == len(set(ids))  # no duplicates on overlapping windows
+
+        result = await video_scheduler.get_active_video(1, session, at=NOW, timezone_name="UTC")
+        assert result["source"] == "schedule"
+        assert result["video"].id == 10
+        assert result["schedule_id"] is not None
+
+        content = await session.get(ARContent, 1)
+        assert content.rotation_state in (None, 0)  # resolver never mutates state
+
+
+@pytest.mark.asyncio
+async def test_no_schedule_falls_back_to_active_video(pg_factory):
+    async with pg_factory() as session:
+        await _add_video(session, 30)
+        await session.commit()
+
+    async with pg_factory() as session:
+        result = await video_scheduler.get_active_video(1, session, at=NOW, timezone_name="UTC")
+        assert result is not None
+        assert result["video"].id == 30
+        assert result["source"] in ("active_default", "rotation", "fallback")
