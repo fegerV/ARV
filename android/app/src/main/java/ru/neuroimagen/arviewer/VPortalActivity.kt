@@ -16,8 +16,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.widget.PopupMenu
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
@@ -35,6 +37,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -115,7 +118,7 @@ class VPortalActivity : AppCompatActivity() {
     // User choice for the current viewing session. Floating mode starts muted.
     private var floatingAudioEnabled = false
     private var recordButton: ImageButton? = null
-    private var recordQualityButton: ImageButton? = null
+    private var recordQualityButton: TextView? = null
     private var audioButton: ImageButton? = null
     private var recordingIndicator: TextView? = null
     private var recordingTimer: TextView? = null
@@ -452,8 +455,8 @@ class VPortalActivity : AppCompatActivity() {
         recordButton = root.findViewById<ImageButton>(R.id.button_record_video).apply {
             setOnClickListener { toggleRecording() }
         }
-        recordQualityButton = root.findViewById<ImageButton>(R.id.button_record_quality).apply {
-            setOnClickListener { cycleRecordingQuality() }
+        recordQualityButton = root.findViewById<TextView>(R.id.button_record_quality).apply {
+            setOnClickListener { showRecordingQualityMenu(this) }
         }
         audioButton = root.findViewById<ImageButton>(R.id.button_audio).apply {
             setOnClickListener {
@@ -565,8 +568,7 @@ class VPortalActivity : AppCompatActivity() {
         renderer.startRecording(tempFile, selectedRecordingConfig, enableAudio) { outputPath ->
             stopRecordingTimer()
             recordButton?.contentDescription = getString(R.string.record_video)
-            recordQualityButton?.isEnabled = true
-            recordQualityButton?.alpha = 1f
+            updateRecordingQualityButton()
             recordingIndicator?.visibility = View.GONE
             recordingTimer?.visibility = View.GONE
             if (outputPath != null) {
@@ -949,6 +951,13 @@ class VPortalActivity : AppCompatActivity() {
         )
         selectedRecordingConfig = availableRecordingConfigs.firstOrNull { it.key == stored }
             ?: preferredDefault
+        if (selectedRecordingConfig.key != stored) {
+            // A stored 60 FPS choice on a 30 FPS device must not be restored again.
+            getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_RECORDING_QUALITY, selectedRecordingConfig.key)
+                .apply()
+        }
 
         if (stored == ArRecorder.PRESET_FHD_60.key && maxSupportedFps < 60) {
             Toast.makeText(
@@ -993,24 +1002,49 @@ class VPortalActivity : AppCompatActivity() {
         }
     }
 
-    private fun cycleRecordingQuality() {
-        val renderer = arRenderer ?: return
-        if (renderer.isRecording || availableRecordingConfigs.isEmpty()) {
-            return
+    /** Compact popup listing only modes this device can actually record. */
+    private fun showRecordingQualityMenu(anchor: View) {
+        if (arRenderer?.isRecording == true || availableRecordingConfigs.isEmpty()) return
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_VPortal_RecordingQualityMenu)
+        val popup = PopupMenu(themedContext, anchor).apply {
+            menuInflater.inflate(R.menu.menu_record_quality, menu)
+            menu.setGroupCheckable(0, true, true)
         }
-        val currentIndex = availableRecordingConfigs.indexOfFirst { it.key == selectedRecordingConfig.key }
-            .takeIf { it >= 0 } ?: 0
-        val nextIndex = (currentIndex + 1) % availableRecordingConfigs.size
-        selectedRecordingConfig = availableRecordingConfigs[nextIndex]
+        val supported = availableRecordingConfigs.map { it.key }.toSet()
+        popup.menu.forEach { item: MenuItem ->
+            item.isVisible = item.itemId.menuKey() in supported
+            item.isChecked = item.itemId.menuKey() == selectedRecordingConfig.key
+        }
+        popup.setOnMenuItemClickListener { item ->
+            val config = availableRecordingConfigs.firstOrNull { it.key == item.itemId.menuKey() }
+            if (config == null || arRenderer?.isRecording == true) {
+                return@setOnMenuItemClickListener false
+            }
+            selectRecordingQuality(config)
+            true
+        }
+        popup.show()
+    }
+
+    private fun Int.menuKey(): String = when (this) {
+        R.id.menu_quality_hd30 -> ArRecorder.PRESET_HD_30.key
+        R.id.menu_quality_fhd30 -> ArRecorder.PRESET_FHD_30.key
+        R.id.menu_quality_fhd60 -> ArRecorder.PRESET_FHD_60.key
+        else -> ""
+    }
+
+    /** Single write path for the user choice, fallback and restored default. */
+    private fun selectRecordingQuality(config: ArRecorder.RecordingConfig) {
+        selectedRecordingConfig = config
         getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE)
             .edit()
-            .putString(PREF_RECORDING_QUALITY, selectedRecordingConfig.key)
+            .putString(PREF_RECORDING_QUALITY, config.key)
             .apply()
         updateRecordingQualityButton()
         Toast.makeText(
             this,
-            getString(R.string.record_quality_changed, qualityLabel(selectedRecordingConfig)),
-            Toast.LENGTH_SHORT
+            getString(R.string.record_quality_changed, qualityLabel(config)),
+            Toast.LENGTH_SHORT,
         ).show()
     }
 
@@ -1025,10 +1059,11 @@ class VPortalActivity : AppCompatActivity() {
     }
 
     private fun updateRecordingQualityButton() {
+        val label = qualityLabel(selectedRecordingConfig)
         recordQualityButton?.apply {
-            // ImageButton has no text; expose the quality as its content description.
-            contentDescription = qualityLabel(selectedRecordingConfig)
-            isEnabled = availableRecordingConfigs.size > 1
+            text = label
+            contentDescription = label
+            isEnabled = availableRecordingConfigs.size > 1 && arRenderer?.isRecording != true
             alpha = if (isEnabled) 1f else 0.7f
         }
     }

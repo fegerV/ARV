@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/menu_quality_hd30"
+        android:title="@string/record_quality_hd30" />
+    <item
+        android:id="@+id/menu_quality_fhd30"
+        android:title="@string/record_quality_fhd30" />
+    <item
+        android:id="@+id/menu_quality_fhd60"
+        android:title="@string/record_quality_fhd60" />
+</menu>

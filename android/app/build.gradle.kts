@@ -17,8 +17,8 @@ android {
         applicationId = "ru.neuroimagen.arviewer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.0"
+        versionCode = 8
+        versionName = "1.1.1"
         buildConfigField("String", "API_BASE_URL", "\"https://ar.neuroimagen.ru\"")
     }
 
@@ -87,6 +87,7 @@ dependencies {
     implementation("androidx.cardview:cardview:1.0.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Hilt DI
     implementation("com.google.dagger:hilt-android:2.51.1")

@@ -14,5 +14,7 @@ object PublicLinks {
 
     fun canonical(uniqueId: String): String = VIEW_URL + uniqueId.trim()
 
+    fun forUniqueId(uniqueId: String): String = canonical(uniqueId)
+
     fun canonical(code: SavedCode): String = canonical(code.uniqueId)
 }

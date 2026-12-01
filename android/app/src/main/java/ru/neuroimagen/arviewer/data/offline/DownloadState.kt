@@ -9,17 +9,25 @@ enum class DownloadStatus {
     READY,
     FAILED,
     EXPIRED,
+    CANCELLED,
 }
 
 data class DownloadProgress(
     val status: DownloadStatus = DownloadStatus.QUEUED,
-    val bytesReceived: Long = 0L,
-    val totalBytes: Long? = null,
     val stage: DownloadStage = DownloadStage.CHECKING,
+    val markerReceived: Long = 0L,
+    val markerTotal: Long? = null,
+    val videoReceived: Long = 0L,
+    val videoTotal: Long? = null,
     val error: String? = null,
 ) {
+    /** Combined across both files — never resets to zero when video starts. */
+    val bytesReceived: Long get() = markerReceived + videoReceived
+    val totalBytes: Long? get() =
+        if (markerTotal != null && videoTotal != null) markerTotal!! + videoTotal!! else null
     val percent: Int?
-        get() = totalBytes?.takeIf { it > 0 }?.let { ((bytesReceived * 100) / it).toInt() }
+        get() = totalBytes?.takeIf { it > 0 }
+            ?.let { ((bytesReceived * 100) / it).toInt().coerceIn(0, 100) }
 }
 
 enum class DownloadStage {

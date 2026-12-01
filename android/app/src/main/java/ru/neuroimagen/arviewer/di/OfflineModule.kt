@@ -7,10 +7,14 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
+import ru.neuroimagen.arviewer.data.offline.FileDownloader
 import ru.neuroimagen.arviewer.data.offline.FullFileDownloader
 import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.OfflineContentRepositoryImpl
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
+import ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
+import ru.neuroimagen.arviewer.data.offline.MarkerPreviews
+import ru.neuroimagen.arviewer.data.offline.MarkerPreviewGenerator
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
 import ru.neuroimagen.arviewer.data.repository.ManifestLoader
 import java.io.File
@@ -32,18 +36,32 @@ object OfflineModule {
 
     @Provides
     @Singleton
-    fun provideFullFileDownloader(client: OkHttpClient): FullFileDownloader =
+    fun provideFullFileDownloader(client: OkHttpClient): FileDownloader =
         FullFileDownloader(client)
+
+    @Provides
+    @Singleton
+    fun provideOfflinePackageVerifier(files: OfflineFileStore): OfflinePackageVerifier =
+        OfflinePackageVerifier(files)
+
+    @Provides
+    @Singleton
+    fun provideMarkerPreviewGenerator(files: OfflineFileStore): MarkerPreviews =
+        MarkerPreviewGenerator(files)
 
     @Provides
     @Singleton
     fun provideOfflineContentRepository(
         files: OfflineFileStore,
-        downloader: FullFileDownloader,
+        downloader: FileDownloader,
+        verifier: OfflinePackageVerifier,
+        previews: MarkerPreviewGenerator,
         manifestLoader: ManifestLoader,
     ): OfflineContentRepository = OfflineContentRepositoryImpl(
         files = files,
         downloader = downloader,
+        verifier = verifier,
+        previews = previews,
         refreshManifest = { uniqueId ->
             manifestLoader.loadManifest(uniqueId, forceRefresh = true).getOrNull()
         },

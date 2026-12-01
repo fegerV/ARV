@@ -8,7 +8,6 @@ import android.text.TextWatcher
 import android.text.format.Formatter
 import android.view.View
 import android.widget.EditText
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -21,18 +20,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.gson.Gson
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.offline.DownloadStatus
 import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
 import ru.neuroimagen.arviewer.data.offline.SavedCode
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
-import ru.neuroimagen.arviewer.data.repository.ViewerRepository
 import ru.neuroimagen.arviewer.databinding.ActivitySavedCodesBinding
 import ru.neuroimagen.arviewer.databinding.DialogSavedCodeActionsBinding
 import ru.neuroimagen.arviewer.databinding.DialogSavedCodeQrBinding
@@ -52,7 +48,6 @@ class SavedCodesActivity : AppCompatActivity() {
     @Inject lateinit var savedCodeStore: SavedCodeStore
     @Inject lateinit var offlineRepository: OfflineContentRepository
     @Inject lateinit var offlineFileStore: OfflineFileStore
-    @Inject lateinit var viewerRepository: ViewerRepository
 
     private var filter: Filter = Filter.ALL
     private var query = ""
@@ -145,8 +140,16 @@ class SavedCodesActivity : AppCompatActivity() {
         binding.buttonEmptyScan.setOnClickListener { openQrScanner() }
     }
 
-    /** Main mode is two columns; narrow phones get a single readable column. */
-    private fun spanCount(): Int = if (resources.configuration.screenWidthDp >= 600) 2 else 1
+    /** Two columns on phones, more on tablets; only very narrow screens use one. */
+    private fun spanCount(): Int {
+        val dp = resources.configuration.screenWidthDp
+        return when {
+            dp < 320 -> 1
+            dp < 600 -> 2
+            dp < 840 -> 3
+            else -> 4
+        }
+    }
 
     private fun refresh() {
         val visible = savedCodeStore.all()
@@ -169,14 +172,7 @@ class SavedCodesActivity : AppCompatActivity() {
      * preview_*.webp in the package directory.
      */
     private fun previewFile(code: SavedCode): File? {
-        val manifest = offlineFileStore.manifestFile(code.uniqueId)
-        val revision = if (manifest.exists()) {
-            runCatching {
-                Gson().fromJson(manifest.readText(), ViewerManifest::class.java)?.markerRevision
-            }.getOrNull()
-        } else {
-            null
-        }
+        val revision = offlineFileStore.readManifest(code.uniqueId)?.markerRevision
         val byRevision = revision
             ?.let { offlineFileStore.previewFile(code.uniqueId, it) }
             ?.takeIf { it.exists() }
@@ -208,37 +204,52 @@ class SavedCodesActivity : AppCompatActivity() {
         }
         refresh()
         startActivity(Intent(this, MainActivity::class.java).apply {
-            putExtra(EXTRA_PREPARE_UNIQUE_ID, uniqueId)
-            putExtra(EXTRA_PREPARE_MODE, EXTRA_PREPARE_MODE_OPEN_AR)
+            putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, uniqueId)
+            putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_AR)
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
     }
 
+    /** All AR launches go through the single preparation pipeline in MainActivity. */
     private fun openAr(code: SavedCode) {
         savedCodeStore.markOpened(code.uniqueId, System.currentTimeMillis())
-        startActivity(Intent(this, VPortalActivity::class.java).apply {
-            putExtra(VPortalActivity.EXTRA_UNIQUE_ID, code.uniqueId)
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, code.uniqueId)
+            putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_AR)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
     }
 
+    /** Download/update is also handled by MainActivity so progress is visible and cancellable. */
     private fun download(code: SavedCode, force: Boolean) {
+        startActivity(Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, code.uniqueId)
+            putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_DOWNLOAD_ONLY)
+            putExtra(MainActivity.EXTRA_PREPARE_FORCE_REFRESH, true)
+            putExtra(MainActivity.EXTRA_PREPARE_FORCE_DOWNLOAD, force)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        })
+    }
+
+    /**
+     * The index is only a hint: reconcile READY against real files with
+     * checksum verification every time the gallery becomes visible.
+     */
+    override fun onResume() {
+        super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
-            val manifest = viewerRepository.loadManifest(code.uniqueId, forceRefresh = true).getOrNull()
-                ?: return@launch
-            val ok = offlineRepository.ensureReady(manifest, code.uniqueId, force = force)
-            savedCodeStore.setStatus(
-                code.uniqueId,
-                if (ok) DownloadStatus.READY else DownloadStatus.FAILED,
-                System.currentTimeMillis(),
-            )
-            withContext(Dispatchers.Main) {
-                Toast.makeText(
-                    this@SavedCodesActivity,
-                    if (ok) R.string.saved_status_ready else R.string.saved_status_failed,
-                    Toast.LENGTH_SHORT,
-                ).show()
-                refresh()
+            savedCodeStore.all().forEach { code ->
+                val verified = offlineRepository.readyPackage(code.uniqueId) != null
+                val next = when {
+                    verified -> DownloadStatus.READY
+                    code.status == DownloadStatus.QUEUED ||
+                        code.status == DownloadStatus.CANCELLED ||
+                        code.status == DownloadStatus.DOWNLOADING -> code.status
+                    else -> DownloadStatus.QUEUED
+                }
+                if (next != code.status) savedCodeStore.setStatus(code.uniqueId, next)
             }
+            withContext(Dispatchers.Main) { refresh() }
         }
     }
 
@@ -360,22 +371,9 @@ class SavedCodesActivity : AppCompatActivity() {
             .show()
     }
 
-    /**
-     * Uses the optional OfflineFileStore.deleteHeavyMedia API when the other
-     * workstream has added it; otherwise removes downloaded media locally and
-     * keeps the preview so the card still renders.
-     */
+    /** Removes media only; the code, its name and the gallery preview survive. */
     private fun deleteHeavyFiles(uniqueId: String) {
-        val method = runCatching {
-            offlineFileStore.javaClass.getMethod("deleteHeavyMedia", String::class.java)
-        }.getOrNull()
-        if (method != null) {
-            runCatching { method.invoke(offlineFileStore, uniqueId) }
-            return
-        }
-        offlineFileStore.packageDir(uniqueId).listFiles()?.forEach { file ->
-            if (file.isFile && !file.name.startsWith("preview_")) file.delete()
-        }
+        offlineFileStore.deleteHeavyMedia(uniqueId)
     }
 
     private class GridSpacingDecoration(
@@ -397,9 +395,4 @@ class SavedCodesActivity : AppCompatActivity() {
         }
     }
 
-    companion object {
-        private const val EXTRA_PREPARE_UNIQUE_ID = "prepare_unique_id"
-        private const val EXTRA_PREPARE_MODE = "prepare_mode"
-        private const val EXTRA_PREPARE_MODE_OPEN_AR = "open_ar"
-    }
 }

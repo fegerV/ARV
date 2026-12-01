@@ -14,7 +14,21 @@ import java.io.IOException
  * Streams a complete file to a `.part` file and atomically renames it only
  * after size/checksum verification. Supports HTTP Range resume and cancellation.
  */
-class FullFileDownloader(private val client: OkHttpClient) {
+interface FileDownloader {
+    suspend fun download(
+        initialUrl: String,
+        target: File,
+        expectedSize: Long?,
+        expectedChecksum: String?,
+        part: File = File(target.parentFile, "${target.name}.part"),
+        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+        refreshUrl: suspend () -> String? = { null },
+        maxAttempts: Int = 3,
+    ): Boolean
+}
+
+class FullFileDownloader(private val client: OkHttpClient) : FileDownloader {
 
     private sealed interface Outcome {
         /** Body completely written to the part file; safe to verify and publish. */
@@ -29,16 +43,16 @@ class FullFileDownloader(private val client: OkHttpClient) {
         data object Fatal : Outcome
     }
 
-    suspend fun download(
+    override suspend fun download(
         initialUrl: String,
         target: File,
         expectedSize: Long?,
         expectedChecksum: String?,
-        part: File = File(target.parentFile, "${target.name}.part"),
-        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit = { _, _ -> },
-        isCancelled: () -> Boolean = { false },
-        refreshUrl: suspend () -> String? = { null },
-        maxAttempts: Int = 3,
+        part: File,
+        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit,
+        isCancelled: () -> Boolean,
+        refreshUrl: suspend () -> String?,
+        maxAttempts: Int,
     ): Boolean = withContext(Dispatchers.IO) {
         var url = initialUrl
         var refreshed = false

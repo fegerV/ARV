@@ -1,5 +1,7 @@
 package ru.neuroimagen.arviewer.data.offline
 
+import com.google.gson.Gson
+import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -10,7 +12,7 @@ import java.security.MessageDigest
  * `filesDir` is used (never `cacheDir` as the only location). Physical media is
  * kept on disk, metadata in a small JSON index managed by [SavedCodeStore].
  */
-class OfflineFileStore(private val root: File) {
+class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) {
 
     init {
         root.mkdirs()
@@ -32,6 +34,54 @@ class OfflineFileStore(private val root: File) {
     fun manifestFile(uniqueId: String): File = File(packageDir(uniqueId), "manifest.json")
 
     fun indexFile(): File = File(root, "saved_codes.json")
+
+    fun stagingDir(uniqueId: String): File = File(packageDir(uniqueId), "staging").apply { mkdirs() }
+
+    fun stagingMarkerFile(uniqueId: String, revision: String?): File =
+        File(stagingDir(uniqueId), "marker_${safeRevision(revision)}.bin")
+
+    fun stagingVideoFile(uniqueId: String, revision: String?): File =
+        File(stagingDir(uniqueId), "video_${safeRevision(revision)}.mp4")
+
+    fun clearStaging(uniqueId: String) {
+        stagingDir(uniqueId).deleteRecursively()
+    }
+
+    fun writeTextAtomic(target: File, text: String): Boolean {
+        val part = partFile(target)
+        return try {
+            part.writeText(text)
+            commit(part, target)
+        } catch (_: IOException) {
+            part.delete()
+            false
+        }
+    }
+
+    fun readManifest(uniqueId: String): ViewerManifest? = try {
+        val file = manifestFile(uniqueId)
+        if (file.exists()) gson.fromJson(file.readText(), ViewerManifest::class.java) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    fun writeManifest(uniqueId: String, manifest: ViewerManifest): Boolean =
+        writeTextAtomic(manifestFile(uniqueId), gson.toJson(manifest))
+
+    fun hasCompletePackage(uniqueId: String, manifest: ViewerManifest): Boolean =
+        matches(markerFile(uniqueId, manifest.markerRevision), manifest.markerSizeBytes, manifest.markerChecksum) &&
+            matches(videoFile(uniqueId, manifest.video.videoRevision), manifest.video.videoSizeBytes, manifest.video.videoChecksum)
+
+    /** Removes superseded media but always preserves preview files for the gallery. */
+    fun deleteHeavyMedia(uniqueId: String) {
+        packageDir(uniqueId).listFiles()?.forEach { file ->
+            if (file.isDirectory) {
+                file.deleteRecursively()
+            } else if (!file.name.startsWith("preview_") && file.name != "manifest.json") {
+                file.delete()
+            }
+        }
+    }
 
     /**
      * Completes a download atomically: rename only after full verification.
@@ -79,6 +129,10 @@ class OfflineFileStore(private val root: File) {
             val digest = MessageDigest.getInstance("SHA-256").digest(revision.toByteArray())
             return digest.joinToString("") { "%02x".format(it) }.take(16)
         }
+
+        fun sha256Bytes(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
 
         fun sha256(file: File): String =
             MessageDigest.getInstance("SHA-256").let { md ->

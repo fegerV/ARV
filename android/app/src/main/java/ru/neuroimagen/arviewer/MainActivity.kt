@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
@@ -47,6 +48,7 @@ import ru.neuroimagen.arviewer.data.model.ArCoreCheckState
 import ru.neuroimagen.arviewer.data.model.DeviceDiagnosticPayload
 import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticQueue
 import ru.neuroimagen.arviewer.data.offline.DeviceDiagnosticWorker
+import ru.neuroimagen.arviewer.data.offline.DownloadStage
 import ru.neuroimagen.arviewer.data.offline.AnalyticsEventQueue
 import ru.neuroimagen.arviewer.data.offline.AnalyticsEventWorker
 import ru.neuroimagen.arviewer.data.offline.QueuedAnalyticsEvent
@@ -74,16 +76,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val viewModel: MainViewModel by viewModels()
 
-    @Inject
-    lateinit var savedCodeStore: SavedCodeStore
-
-    @Inject
-    lateinit var offlineContentRepository: OfflineContentRepository
-
-    @Inject
-    lateinit var gson: Gson
-
-    private var observedDownloadId: String? = null
+    private var handledNavEventId: Long = -1L
 
     // ── Permission request at startup ────────────────────────────────
 
@@ -138,6 +131,21 @@ class MainActivity : AppCompatActivity() {
         }
         binding.buttonCheckArSupport.setOnClickListener { openArCorePlayStore() }
         binding.buttonOrderAr.setOnClickListener { openOrderPage() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when (val state = viewModel.uiState.value) {
+                    is MainViewModel.UiState.Preparing -> {
+                        viewModel.cancelPreparation()
+                        showMainPanel()
+                    }
+                    is MainViewModel.UiState.Error, is MainViewModel.UiState.Downloaded -> {
+                        viewModel.cancelPreparation()
+                        finish()
+                    }
+                    else -> finish()
+                }
+            }
+        })
         binding.buttonRetry.setOnClickListener { viewModel.retry() }
         binding.textPrivacy.setOnClickListener { openPrivacyPolicy() }
         binding.textAbout.setOnClickListener { showInfoDialog(R.string.dialog_about_title, R.string.dialog_about_body) }
@@ -176,9 +184,9 @@ class MainActivity : AppCompatActivity() {
                 viewModel.uiState.collect { state ->
                     when (state) {
                         is MainViewModel.UiState.Input -> showMainPanel()
-                        is MainViewModel.UiState.Loading -> {
+                        is MainViewModel.UiState.Preparing -> {
                             showLoadingPanel()
-                            viewModel.lastAttemptedUniqueId?.let { observeDownloadProgress(it) }
+                            renderProgress(state)
                         }
                         is MainViewModel.UiState.Error -> {
                             val userMessage = ViewerErrorMessages.userMessage(state.viewerError)
@@ -186,12 +194,17 @@ class MainActivity : AppCompatActivity() {
                                 userMessage.resId,
                                 *userMessage.formatArgs.toTypedArray(),
                             )
-                            showErrorPanel(message, state.retryable)
+                            showErrorPanel(message, state.retryable, state.offlineAvailable)
                         }
                         is MainViewModel.UiState.NavigateToAr -> {
-                            rememberCode(state.manifestJson, state.uniqueId)
+                            if (state.eventId == handledNavEventId) return@collect
+                            handledNavEventId = state.eventId
                             navigateToVPortal(state.manifestJson, state.uniqueId)
-                            viewModel.onNavigated()
+                            viewModel.onNavigated(state.eventId)
+                        }
+                        is MainViewModel.UiState.Downloaded -> {
+                            Toast.makeText(this, R.string.download_complete, Toast.LENGTH_SHORT).show()
+                            finish()
                         }
                     }
                 }
@@ -280,6 +293,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        val preparedId = intent?.getStringExtra(EXTRA_PREPARE_UNIQUE_ID)
+        if (!preparedId.isNullOrBlank()) {
+            val mode = intent.getStringExtra(EXTRA_PREPARE_MODE) ?: MODE_OPEN_AR
+            track("qr_scan_success", preparedId)
+            viewModel.prepare(
+                uniqueId = preparedId,
+                forceRefresh = intent.getBooleanExtra(EXTRA_PREPARE_FORCE_REFRESH, false),
+                preferOffline = mode == MODE_OPEN_OFFLINE,
+                downloadOnly = mode == MODE_DOWNLOAD_ONLY,
+                forceDownload = intent.getBooleanExtra(EXTRA_PREPARE_FORCE_DOWNLOAD, false),
+            )
+            intent.removeExtra(EXTRA_PREPARE_UNIQUE_ID)
+            return
+        }
         val data: Uri = intent?.data ?: return
         val uniqueId = UniqueIdParser.parseFromUri(data) ?: return
         if (uniqueId.isNotBlank()) {
@@ -466,27 +493,29 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** Real progress from the download layer; no timer-based fake percentages. */
-    private fun observeDownloadProgress(uniqueId: String) {
-        if (observedDownloadId == uniqueId) return
-        observedDownloadId = uniqueId
-        lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                offlineContentRepository.progress(uniqueId).collect { state ->
-                    val percent = state.percent
-                    binding.progressDownload.visibility = View.VISIBLE
-                    binding.textDownloadProgress.visibility = View.VISIBLE
-                    binding.progressDownload.isIndeterminate = percent == null
-                    if (percent != null) binding.progressDownload.progress = percent
-                    val mb = "%.1f".format(state.bytesReceived / (1024f * 1024f))
-                    binding.textDownloadProgress.text = when {
-                        state.error != null -> getString(R.string.saved_status_failed)
-                        percent != null -> "$mb MB · $percent%"
-                        else -> getString(R.string.download_waiting) + " · $mb MB"
-                    }
-                }
-            }
-        }
+    /** Real progress forwarded from the single preparation StateFlow. */
+    private fun renderProgress(state: MainViewModel.UiState.Preparing) {
+        val progress = state.progress
+        binding.progressDownload.visibility = View.VISIBLE
+        binding.textDownloadProgress.visibility = View.VISIBLE
+        binding.textPrepareStage.visibility = View.VISIBLE
+        binding.textPrepareStage.text = getString(stageLabel(state.stage))
+        binding.buttonCancelPrepare.visibility = View.VISIBLE
+        binding.progressDownload.isIndeterminate = progress.percent == null
+        if (progress.percent != null) binding.progressDownload.progress = progress.percent!!
+        val mb = "%.1f".format(progress.bytesReceived / (1024f * 1024f))
+        val total = progress.totalBytes?.let { "%.1f".format(it / (1024f * 1024f)) } ?: "…"
+        val base = getString(R.string.preparing_progress_format, mb, total)
+        binding.textDownloadProgress.text = if (progress.percent != null) "$base · ${progress.percent}%" else base
+    }
+
+    private fun stageLabel(stage: DownloadStage): Int = when (stage) {
+        DownloadStage.CHECKING -> R.string.prepare_stage_checking
+        DownloadStage.MANIFEST -> R.string.prepare_stage_manifest
+        DownloadStage.MARKER -> R.string.prepare_stage_marker
+        DownloadStage.VIDEO -> R.string.prepare_stage_video
+        DownloadStage.VERIFYING -> R.string.prepare_stage_verifying
+        DownloadStage.READY -> R.string.prepare_stage_ready
     }
 
     private fun track(eventType: String, uniqueId: String) {
@@ -499,44 +528,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** Save the code and start a full offline download in the background. */
-    private fun rememberCode(manifestJson: String, uniqueId: String) {
-        val manifest = runCatching {
-            gson.fromJson(manifestJson, ViewerManifest::class.java)
-        }.getOrNull() ?: return
-
-        track("qr_scan_success", uniqueId)
-        track("content_download_started", uniqueId)
-        lifecycleScope.launch(Dispatchers.IO) {
-            val existing = savedCodeStore.find(uniqueId)
-            savedCodeStore.save(
-                SavedCode(
-                    uniqueId = uniqueId,
-                    displayName = existing?.displayName
-                        ?: manifest.orderNumber.ifBlank { "AR-код" },
-                    orderNumber = manifest.orderNumber,
-                    publicLink = "/view/$uniqueId",
-                    addedAtMillis = existing?.addedAtMillis ?: System.currentTimeMillis(),
-                    lastOpenedAtMillis = System.currentTimeMillis(),
-                    lastUpdatedAtMillis = existing?.lastUpdatedAtMillis ?: 0L,
-                    isFavorite = existing?.isFavorite ?: false,
-                    status = existing?.status ?: ru.neuroimagen.arviewer.data.offline.DownloadStatus.QUEUED,
-                ),
-            )
-            savedCodeStore.markOpened(uniqueId, System.currentTimeMillis())
-            val ready = offlineContentRepository.ensureReady(manifest, uniqueId)
-            track(
-                if (ready) "content_download_completed" else "content_download_failed",
-                uniqueId,
-            )
-            savedCodeStore.setStatus(
-                uniqueId,
-                if (ready) ru.neuroimagen.arviewer.data.offline.DownloadStatus.READY
-                else ru.neuroimagen.arviewer.data.offline.DownloadStatus.FAILED,
-                System.currentTimeMillis(),
-            )
-        }
-    }
 
     private fun navigateToVPortal(manifestJson: String, uniqueId: String) {
         startActivity(
@@ -553,6 +544,7 @@ class MainActivity : AppCompatActivity() {
         binding.panelMain.visibility = View.VISIBLE
         binding.panelLoading.visibility = View.GONE
         binding.panelError.visibility = View.GONE
+        binding.buttonCancelPrepare.visibility = View.GONE
     }
 
     private fun showLoadingPanel() {
@@ -567,18 +559,51 @@ class MainActivity : AppCompatActivity() {
      * @param message  User-facing error text.
      * @param retryable  If `false`, the "Retry" button is hidden (permanent errors).
      */
-    private fun showErrorPanel(message: String, retryable: Boolean = true) {
+    private fun showErrorPanel(message: String, retryable: Boolean = true, offlineAvailable: Boolean = false) {
         binding.panelMain.visibility = View.GONE
         binding.panelLoading.visibility = View.GONE
+        binding.buttonCancelPrepare.visibility = View.GONE
         binding.panelError.visibility = View.VISIBLE
         binding.textError.text = message
         binding.buttonRetry.text = getString(R.string.retry)
         binding.buttonRetry.visibility = if (retryable) View.VISIBLE else View.GONE
         binding.buttonRetry.setOnClickListener { viewModel.retry() }
         binding.buttonOpenDeviceList.visibility = View.GONE
+        binding.buttonErrorOffline.visibility = if (offlineAvailable) View.VISIBLE else View.GONE
+        binding.buttonErrorOffline.setOnClickListener { viewModel.useOffline() }
+        binding.buttonErrorMyCodes.setOnClickListener {
+            startActivity(Intent(this, SavedCodesActivity::class.java))
+        }
+        binding.buttonErrorHome.setOnClickListener {
+            viewModel.resetToInput()
+            showMainPanel()
+        }
+        binding.buttonErrorBack.setOnClickListener {
+            viewModel.cancelPreparation()
+            finish()
+        }
+        binding.buttonCancelPrepare.setOnClickListener { viewModel.cancelPreparation() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong(KEY_NAV_EVENT_ID, handledNavEventId)
+    }
+
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        super.onRestoreInstanceState(savedInstanceState)
+        handledNavEventId = savedInstanceState.getLong(KEY_NAV_EVENT_ID, -1L)
     }
 
     companion object {
         private const val TAG = "MainActivity"
+        const val EXTRA_PREPARE_UNIQUE_ID = "prepare_unique_id"
+        const val EXTRA_PREPARE_MODE = "prepare_mode"
+        const val EXTRA_PREPARE_FORCE_REFRESH = "prepare_force_refresh"
+        const val EXTRA_PREPARE_FORCE_DOWNLOAD = "prepare_force_download"
+        const val MODE_OPEN_AR = "open_ar"
+        const val MODE_OPEN_OFFLINE = "open_offline"
+        const val MODE_DOWNLOAD_ONLY = "download_only"
+        private const val KEY_NAV_EVENT_ID = "nav_event_id"
     }
 }
