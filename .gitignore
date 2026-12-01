@@ -113,3 +113,9 @@ Portal_AR_logo.png
 *.db
 *.sqlite
 *.sqlite3
+
+# Android local build state
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
