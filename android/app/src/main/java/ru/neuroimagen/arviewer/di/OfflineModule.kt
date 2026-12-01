@@ -41,13 +41,14 @@ object OfflineModule {
 
     @Provides
     @Singleton
-    fun provideOfflinePackageVerifier(files: OfflineFileStore): OfflinePackageVerifier =
-        OfflinePackageVerifier(files)
+    fun provideOfflinePackageVerifier(files: OfflineFileStore, @ApplicationContext context: Context): OfflinePackageVerifier =
+        OfflinePackageVerifier(files, legacyManifestDirectory = File(context.cacheDir, "manifest_cache"))
 
     @Provides
     @Singleton
-    fun provideMarkerPreviewGenerator(files: OfflineFileStore, downloader: FileDownloader, manifests: ManifestLoader): MarkerPreviews =
-        MarkerPreviewGenerator(files, downloader, manifests)
+    fun provideMarkerPreviewGenerator(files: OfflineFileStore, downloader: FileDownloader, manifests: ManifestLoader,
+        @ApplicationContext context: Context): MarkerPreviews =
+        MarkerPreviewGenerator(files, downloader, manifests, File(context.cacheDir, "marker_cache"))
 
     @Provides
     @Singleton

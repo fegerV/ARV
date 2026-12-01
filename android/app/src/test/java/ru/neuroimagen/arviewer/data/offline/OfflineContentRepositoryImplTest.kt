@@ -174,6 +174,36 @@ class OfflineContentRepositoryImplTest {
         assertFalse((result as EnsureResult.Failed).offlineAvailable)
     }
 
+    @Test
+    fun `legacy cache past freshness TTL becomes durable only with a valid package`() {
+        val setup = Setup(temporaryFolder.newFolder("legacy-cache"))
+        val manifest = setup.manifest("old", setup.markerBytes, byteArrayOf(1, 2, 3))
+        setup.publish("old", setup.markerBytes, byteArrayOf(1, 2, 3))
+        setup.files.manifestFile("id").delete()
+        val cache = temporaryFolder.newFolder("manifest_cache")
+        File(cache, "id.json").apply {
+            writeText(com.google.gson.Gson().toJson(manifest))
+            setLastModified(1000L)
+        }
+        val verifier = OfflinePackageVerifier(setup.files, legacyManifestDirectory = cache)
+        assertNotNull(verifier.verifiedPackage("id"))
+        assertNotNull(setup.files.readManifest("id"))
+        File(cache, "id.json").delete()
+        assertNotNull(OfflinePackageVerifier(setup.files).verifiedPackage("id"))
+    }
+
+    @Test
+    fun `legacy migration does not revive an expired package`() {
+        val setup = Setup(temporaryFolder.newFolder("legacy-expired"))
+        setup.publish("old", setup.markerBytes, byteArrayOf(1))
+        setup.files.manifestFile("id").delete()
+        val cache = temporaryFolder.newFolder("expired_cache")
+        File(cache, "id.json").writeText(com.google.gson.Gson().toJson(
+            setup.manifest("old", setup.markerBytes, byteArrayOf(1)).copy(expiresAt = "2000-01-01T00:00:00Z")))
+        assertEquals(null, OfflinePackageVerifier(setup.files, legacyManifestDirectory = cache).verifiedPackage("id"))
+        assertFalse(setup.files.manifestFile("id").exists())
+    }
+
     private class Setup(root: File) {
         val files = OfflineFileStore(root)
         val markerBytes: ByteArray = smallPng()

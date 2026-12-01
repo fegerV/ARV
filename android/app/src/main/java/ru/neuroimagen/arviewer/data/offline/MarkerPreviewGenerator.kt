@@ -27,6 +27,7 @@ class MarkerPreviewGenerator(
     private val files: OfflineFileStore,
     private val downloader: FileDownloader,
     private val manifests: ru.neuroimagen.arviewer.data.repository.ManifestLoader,
+    private val legacyMarkerDirectory: File? = null,
 ) : MarkerPreviews {
     private val lock = kotlinx.coroutines.sync.Mutex()
 
@@ -53,6 +54,9 @@ class MarkerPreviewGenerator(
             val stored = files.readManifest(uniqueId)
             val local = stored?.let { files.markerForManifest(uniqueId, it) }?.takeIf { it.isFile }
                 ?: newestMarker(uniqueId)
+                ?: legacyMarkerDirectory?.let { directory ->
+                    File(directory, uniqueId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64) + ".bin").takeIf { it.isFile }
+                }
             if (local != null) return@withContext generate(uniqueId, local, files.previewFile(uniqueId, stored?.markerRevision), false)
             val manifest = stored ?: manifests.loadManifest(uniqueId, false).getOrNull() ?: return@withContext null
             val source = File(files.packageDir(uniqueId), "preview_source.bin")
