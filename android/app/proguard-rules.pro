@@ -22,6 +22,9 @@
 
 # Gson: keep model fields for serialization.
 -keep class ru.neuroimagen.arviewer.data.model.** { <fields>; }
+# Saved-code JSON is an on-disk format shared across application versions.
+-keep class ru.neuroimagen.arviewer.data.offline.SavedCode { *; }
+-keep enum ru.neuroimagen.arviewer.data.offline.DownloadStatus { *; }
 
 # OkHttp
 -dontwarn okhttp3.internal.platform.**

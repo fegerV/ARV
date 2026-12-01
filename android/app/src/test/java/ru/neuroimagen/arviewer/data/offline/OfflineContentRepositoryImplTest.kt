@@ -13,10 +13,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.model.ViewerManifestVideo
-import java.awt.image.BufferedImage
-import java.io.ByteArrayOutputStream
 import java.io.File
-import javax.imageio.ImageIO
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineContentRepositoryImplTest {
@@ -240,11 +237,8 @@ class OfflineContentRepositoryImplTest {
                 refreshManifest = { null },
             )
 
-        private fun smallPng(): ByteArray {
-            val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_RGB)
-            val out = ByteArrayOutputStream()
-            ImageIO.write(image, "png", out)
-            return out.toByteArray()
-        }
+        private fun smallPng(): ByteArray = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==",
+        )
     }
 }
