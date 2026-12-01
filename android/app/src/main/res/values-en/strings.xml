@@ -226,7 +226,7 @@ Version: 1.1.1
     <string name="prepare_stage_marker">Downloading marker image</string>
     <string name="prepare_stage_video">Downloading video</string>
     <string name="prepare_stage_verifying">Verifying files</string>
-    <string name="prepare_stage_ready">AR content ready</string>
+    <string name="prepare_stage_ready">Preparing ARCore</string>
     <string name="preparing_progress_format">%1$s of %2$s MB</string>
     <string name="download_complete">Story downloaded and ready offline</string>
     <string name="download_cancel">Cancel download</string>

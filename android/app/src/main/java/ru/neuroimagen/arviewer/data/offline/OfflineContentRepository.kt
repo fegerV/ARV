@@ -197,12 +197,12 @@ class OfflineContentRepositoryImpl(
             emit(uniqueId, DownloadStatus.CANCELLED, stage, error = "cancelled")
             return EnsureResult.Failed(stage, "cancelled", cancelled = true, offlineAvailable = old != null)
         }
-        if (old != null && !verifier.isExpiredOrDeactivated(old.manifest)) {
+        if (old != null && !verifier.isRevoked(uniqueId) && !verifier.isExpiredOrDeactivated(old.manifest)) {
             emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
             return EnsureResult.Ready(old.copy(fallbackUsed = true), fromCache = true)
         }
         emit(uniqueId, DownloadStatus.FAILED, stage, error = reason)
-        return EnsureResult.Failed(stage, reason, offlineAvailable = old != null)
+        return EnsureResult.Failed(stage, reason, offlineAvailable = old != null && !verifier.isRevoked(uniqueId))
     }
 
     private fun emit(uniqueId: String, status: DownloadStatus, stage: DownloadStage, error: String? = null) {

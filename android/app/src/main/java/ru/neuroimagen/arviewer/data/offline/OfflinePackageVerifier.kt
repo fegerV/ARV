@@ -33,7 +33,7 @@ class OfflinePackageVerifier(
         uniqueId: String,
         manifest: ViewerManifest? = readManifest(uniqueId),
     ): Verified? {
-        if (File(files.packageDir(uniqueId), "revoked").exists() || manifest == null || isExpiredOrDeactivated(manifest)) return null
+        if (isRevoked(uniqueId) || manifest == null || manifest.uniqueId != uniqueId || isExpiredOrDeactivated(manifest)) return null
         val marker = files.markerForManifest(uniqueId, manifest)
         val video = files.videoForManifest(uniqueId, manifest)
         if (!OfflineFileStore.matches(marker, manifest.markerSizeBytes, manifest.markerChecksum)) return null

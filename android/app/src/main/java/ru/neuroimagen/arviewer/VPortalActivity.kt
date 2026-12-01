@@ -943,7 +943,7 @@ class VPortalActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun initRecordingQuality() {
-        val maxSupportedFps = detectMaxBackCameraFps()
+        val maxSupportedFps = minOf(detectMaxBackCameraFps(), arSession?.cameraConfig?.fpsRange?.upper ?: 30)
         availableRecordingConfigs = buildSupportedConfigs(maxSupportedFps)
         if (availableRecordingConfigs.isEmpty()) {
             recordButton?.isEnabled = false

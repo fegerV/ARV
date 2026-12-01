@@ -69,6 +69,7 @@ class SavedCodeAdapter(
 
             val preview = previewFile(code)
             binding.imageSavedPreview.load(preview) {
+                memoryCacheKey("${preview?.absolutePath}:${preview?.lastModified()}")
                 placeholder(R.drawable.ic_saved_placeholder)
                 error(R.drawable.ic_saved_placeholder)
                 crossfade(true)
