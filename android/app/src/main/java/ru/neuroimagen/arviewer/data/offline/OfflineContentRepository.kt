@@ -166,6 +166,7 @@ class OfflineContentRepositoryImpl(
             if (uniqueId in cancelled) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "cancelled", old)
             }
+            currentCoroutineContext().ensureActive()
             if (!verifier.publishManifest(uniqueId, candidate)) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "manifest", old)
             }

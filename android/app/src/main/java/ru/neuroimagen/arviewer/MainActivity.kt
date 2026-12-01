@@ -218,7 +218,7 @@ class MainActivity : AppCompatActivity() {
                             viewModel.onNavigated(state.eventId)
                         }
                         is MainViewModel.UiState.Downloaded -> {
-                            Toast.makeText(this, R.string.download_complete, Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@MainActivity, R.string.download_complete, Toast.LENGTH_SHORT).show()
                             finish()
                         }
                     }
@@ -386,7 +386,7 @@ class MainActivity : AppCompatActivity() {
             showDeviceNotSupportedPanel(uniqueId)
             return
         }
-        viewModel.loadManifest(uniqueId, forceRefresh = fromQrScan)
+        viewModel.prepare(uniqueId)
     }
 
     private fun submitResolvedUniqueId(

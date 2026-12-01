@@ -43,7 +43,7 @@ class GalleryAcceptanceTest {
                         while (SystemClock.elapsedRealtime() < deadline && previewCount() < 12) SystemClock.sleep(100)
                         assertEquals("Legacy markers must get previews without a manifest or network", 12, previewCount())
                         device.waitForIdle()
-                        val toolbar = device.findObject(By.res(context.packageName, "toolbar_saved_codes"))
+                        val toolbar = device.findObject(By.text(context.getString(R.string.saved_codes_title)))
                         assertTrue("Toolbar must avoid status bar", toolbar.visibleBounds.top > 0)
                         val buttons = device.findObjects(By.res(context.packageName, "button_saved_primary"))
                         assertTrue(buttons.isNotEmpty())
