@@ -29,7 +29,6 @@
         android:importantForAutofill="no"
         android:inputType="text"
         android:minHeight="48dp"
-            android:paddingHorizontal="4dp"
         android:paddingHorizontal="16dp"
         android:textColor="@color/ar_text_primary"
         android:textColorHint="@color/ar_text_secondary" />

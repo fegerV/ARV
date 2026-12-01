@@ -73,7 +73,9 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
 
     fun readManifest(uniqueId: String): ViewerManifest? = try {
         val file = manifestFile(uniqueId)
-        if (file.exists()) gson.fromJson(file.readText(), ViewerManifest::class.java) else null
+        val backup = File(file.parentFile, "${file.name}.old")
+        val source = file.takeIf { it.isFile } ?: backup.takeIf { it.isFile }
+        source?.let { gson.fromJson(it.readText(), ViewerManifest::class.java) }
     } catch (_: Exception) {
         null
     }
@@ -160,11 +162,16 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
                 md.digest().joinToString("") { "%02x".format(it) }
             }
 
-        fun matches(file: File, expectedSize: Long?, expectedChecksum: String?): Boolean {
-            if (!file.isFile || !file.canRead() || file.length() <= 0) return false
-            if (expectedSize != null && expectedSize > 0 && file.length() != expectedSize) return false
-            return expectedChecksum.isNullOrBlank() ||
+        fun matches(file: File, expectedSize: Long?, expectedChecksum: String?): Boolean = try {
+            file.isFile && file.canRead() && file.length() > 0 &&
+                (expectedSize == null || expectedSize <= 0 || file.length() == expectedSize) &&
+                (expectedChecksum.isNullOrBlank() ||
                 sha256(file).equals(expectedChecksum, ignoreCase = true)
+                )
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 }

@@ -6,6 +6,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
@@ -143,6 +147,12 @@ class FullFileDownloader(private val client: OkHttpClient) : FileDownloader {
             .build()
 
         val call = client.newCall(request)
+        // Keep cancellation attached while a blocking response body is being read,
+        // not just until response headers arrive.
+        val cancellation = CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { call.cancel() }
+        }
+        try {
         val response = suspendCancellableCoroutine<Response> { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : okhttp3.Callback {
@@ -186,6 +196,9 @@ class FullFileDownloader(private val client: OkHttpClient) : FileDownloader {
 
                 else -> return Outcome.Fatal
             }
+        }
+        } finally {
+            cancellation.cancel()
         }
     }
 

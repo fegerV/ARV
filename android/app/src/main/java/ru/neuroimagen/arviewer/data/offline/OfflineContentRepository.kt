@@ -86,10 +86,18 @@ class OfflineContentRepositoryImpl(
                 old.manifest.video.videoRevision == manifest.video.videoRevision
 
             if (!force && sameRevision && files.hasCompletePackage(uniqueId, manifest)) {
+                val renewed = manifest.copy(localGeneration = old!!.manifest.localGeneration,
+                    markerSizeBytes = old.manifest.markerSizeBytes,
+                    markerChecksum = old.manifest.markerChecksum,
+                    video = manifest.video.copy(videoSizeBytes = old.manifest.video.videoSizeBytes,
+                        videoChecksum = old.manifest.video.videoChecksum))
+                if (!verifier.publishManifest(uniqueId, renewed)) {
+                    return@withLock failOrFallback(uniqueId, DownloadStage.CHECKING, "manifest", old)
+                }
                 // Legacy records may have a marker but no thumbnail yet.
                 previews.ensure(uniqueId, manifest.markerRevision, pruneStale = false)
                 emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
-                return@withLock EnsureResult.Ready(old!!, fromCache = true)
+                return@withLock EnsureResult.Ready(old.copy(manifest = renewed), fromCache = true)
             }
 
             // Both files are immutable until one atomic manifest switch publishes them.
@@ -97,6 +105,7 @@ class OfflineContentRepositoryImpl(
             var candidate = manifest.copy(localGeneration = java.util.UUID.randomUUID().toString())
             val markerTarget = files.markerForManifest(uniqueId, candidate)
             val videoTarget = files.videoForManifest(uniqueId, candidate)
+            try {
             progress.getValue(uniqueId).value = DownloadProgress(
                 status = DownloadStatus.DOWNLOADING,
                 markerTotal = manifest.markerSizeBytes?.takeIf { it > 0 },
@@ -169,6 +178,11 @@ class OfflineContentRepositoryImpl(
 
             emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
             EnsureResult.Ready(verified, fromCache = false)
+            } finally {
+                if (files.readManifest(uniqueId)?.localGeneration != candidate.localGeneration) {
+                    files.mediaDir(uniqueId, candidate.localGeneration).deleteRecursively()
+                }
+            }
         }
     }
 
