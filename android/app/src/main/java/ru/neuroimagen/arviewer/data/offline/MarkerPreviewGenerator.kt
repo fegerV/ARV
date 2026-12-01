@@ -37,27 +37,50 @@ class MarkerPreviewGenerator(
         revision: String?,
         pruneStale: Boolean,
     ): File? = withContext(Dispatchers.IO) {
-        val marker = files.markerFile(uniqueId, revision).takeIf { it.exists() }
-            ?: newestMarker(uniqueId)
-            ?: return@withContext null
-        val preview = files.previewFile(uniqueId, revision)
-        generate(uniqueId, marker, preview, pruneStale)
+        // The gallery backfill can run while a download finishes; both would
+        // otherwise write the same preview_*.webp.part file.
+        lock.lock()
+        try {
+            val marker = files.markerFile(uniqueId, revision).takeIf { it.exists() }
+                ?: newestMarker(uniqueId)
+                ?: return@withContext null
+            val preview = files.previewFile(uniqueId, revision)
+            generate(uniqueId, marker, preview, pruneStale)
+        } finally {
+            lock.unlock()
+        }
     }
 
     /** Backfills 1.1.0 records that have a marker but no thumbnail yet. */
     override suspend fun backfill(uniqueId: String): File? = withContext(Dispatchers.IO) {
         lock.lock()
         try {
-            files.packageDir(uniqueId).listFiles()?.firstOrNull {
-                it.name.startsWith("preview_") && it.extension == "webp" && it.length() > 0
-            }?.let { return@withContext it }
             val stored = files.readManifest(uniqueId)
+            // A preview for the current marker revision is always preferred.
+            val expected = stored?.let { files.previewFile(uniqueId, it.markerRevision) }
+                ?.takeIf { it.isFile && it.length() > 0 }
+            if (expected != null) return@withContext expected
+
             val local = stored?.let { files.markerForManifest(uniqueId, it) }?.takeIf { it.isFile }
                 ?: newestMarker(uniqueId)
                 ?: legacyMarkerDirectory?.let { directory ->
                     File(directory, uniqueId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(64) + ".bin").takeIf { it.isFile }
                 }
-            if (local != null) return@withContext generate(uniqueId, local, files.previewFile(uniqueId, stored?.markerRevision), false)
+            if (local != null) {
+                generate(
+                    uniqueId,
+                    local,
+                    expected ?: files.previewFile(uniqueId, stored?.markerRevision),
+                    false,
+                )?.let { return@withContext it }
+            }
+
+            // Without a local marker an older preview is still better than a
+            // placeholder; the next successful download replaces it.
+            files.packageDir(uniqueId).listFiles()?.filter {
+                it.isFile && it.name.startsWith("preview_") && it.extension == "webp" && it.length() > 0
+            }?.maxByOrNull { it.lastModified() }?.let { return@withContext it }
+
             val manifest = stored ?: manifests.loadManifest(uniqueId, false).getOrNull() ?: return@withContext null
             val source = File(files.packageDir(uniqueId), "preview_source.bin")
             try {
@@ -167,9 +190,9 @@ class MarkerPreviewGenerator(
     }
 
     private fun newestMarker(uniqueId: String): File? =
-        files.packageDir(uniqueId).listFiles { file ->
-            file.isFile && file.name.startsWith("marker_") && file.name.endsWith(".bin")
-        }?.maxByOrNull { it.lastModified() }
+        files.packageDir(uniqueId).walkTopDown()
+            .filter { it.isFile && it.name.startsWith("marker_") && it.name.endsWith(".bin") }
+            .maxByOrNull { it.lastModified() }
 
     private companion object {
         const val MAX_SIDE = 480

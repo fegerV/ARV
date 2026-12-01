@@ -1,5 +1,6 @@
 package ru.neuroimagen.arviewer.data.offline
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -94,8 +95,9 @@ class OfflineContentRepositoryImpl(
                 if (!verifier.publishManifest(uniqueId, renewed)) {
                     return@withLock failOrFallback(uniqueId, DownloadStage.CHECKING, "manifest", old)
                 }
-                // Legacy records may have a marker but no thumbnail yet.
-                previews.ensure(uniqueId, manifest.markerRevision, pruneStale = false)
+                // Legacy records may have a marker but no thumbnail yet. A
+                // thumbnail failure must never invalidate an otherwise ready package.
+                ensurePreview(uniqueId, manifest.markerRevision, pruneStale = false)
                 emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
                 return@withLock EnsureResult.Ready(old.copy(manifest = renewed), fromCache = true)
             }
@@ -171,7 +173,7 @@ class OfflineContentRepositoryImpl(
                 return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "manifest", old)
             }
             // Only now, after the new marker is committed and verified, refresh the thumbnail.
-            previews.ensure(uniqueId, candidate.markerRevision, pruneStale = true)
+            ensurePreview(uniqueId, candidate.markerRevision, pruneStale = true)
             verifier.deleteObsolete(
                 uniqueId,
                 keep = setOf(files.manifestFile(uniqueId).name),
@@ -187,22 +189,36 @@ class OfflineContentRepositoryImpl(
         }
     }
 
+    /** A gallery thumbnail is an optimization; never fail playback because of it. */
+    private suspend fun ensurePreview(uniqueId: String, revision: String?, pruneStale: Boolean) {
+        try {
+            previews.ensure(uniqueId, revision, pruneStale)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Backfill retries from the gallery when the user opens it.
+        }
+    }
+
     private fun failOrFallback(
         uniqueId: String,
         stage: DownloadStage,
         reason: String,
         old: OfflinePackageVerifier.Verified?,
     ): EnsureResult {
+        val usableOld = old != null &&
+            !verifier.isRevoked(uniqueId) &&
+            !verifier.isExpiredOrDeactivated(old.manifest)
         if (uniqueId in cancelled) {
             emit(uniqueId, DownloadStatus.CANCELLED, stage, error = "cancelled")
-            return EnsureResult.Failed(stage, "cancelled", cancelled = true, offlineAvailable = old != null)
+            return EnsureResult.Failed(stage, "cancelled", cancelled = true, offlineAvailable = usableOld)
         }
-        if (old != null && !verifier.isRevoked(uniqueId) && !verifier.isExpiredOrDeactivated(old.manifest)) {
+        if (usableOld) {
             emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
-            return EnsureResult.Ready(old.copy(fallbackUsed = true), fromCache = true)
+            return EnsureResult.Ready(old!!.copy(fallbackUsed = true), fromCache = true)
         }
         emit(uniqueId, DownloadStatus.FAILED, stage, error = reason)
-        return EnsureResult.Failed(stage, reason, offlineAvailable = old != null && !verifier.isRevoked(uniqueId))
+        return EnsureResult.Failed(stage, reason, offlineAvailable = usableOld)
     }
 
     private fun emit(uniqueId: String, status: DownloadStatus, stage: DownloadStage, error: String? = null) {

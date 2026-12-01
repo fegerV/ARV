@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="saved_save">Save</string>
+    <string name="saved_operation_failed">Could not change the saved story. Please try again.</string>
     <string name="record_quality_unavailable">Recording unavailable</string>
     <string name="app_name">V-Portal</string>
     <string name="app_description">Augmented reality viewer app.\nScan a QR code on a marker or enter the identifier manually.</string>
@@ -39,11 +40,11 @@
     <string name="saved_codes_title">My codes</string>
     <string name="saved_codes_search">Search by name</string>
     <string name="saved_filter_all">All</string>
-    <string name="saved_filter_offline">Available offline</string>
+    <string name="saved_filter_offline">Offline</string>
     <string name="saved_filter_favorites">Favorites</string>
     <string name="saved_filter_need_download">Need download</string>
     <string name="saved_open">Open AR</string>
-    <string name="saved_download">Download story</string>
+    <string name="saved_download">Download</string>
     <string name="saved_update">Update</string>
     <string name="saved_rename">Rename</string>
     <string name="saved_show_code">Show code</string>
@@ -55,7 +56,8 @@
     <string name="saved_actions">Actions</string>
     <string name="saved_qr_hint">Show this QR code to open the story</string>
     <string name="saved_favorite_remove">Remove from favorites</string>
-    <string name="saved_empty_scan">Scan QR</string>
+    <string name="saved_empty_scan">Scan QR code</string>
+    <string name="saved_empty_search">Nothing found. Change the search or filter.</string>
     <string name="saved_title_fallback">AR story</string>
     <string name="saved_preview_cd">AR story preview</string>
     <string name="saved_info">Info</string>

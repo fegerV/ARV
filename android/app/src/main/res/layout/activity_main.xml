@@ -429,14 +429,14 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center"
+            android:layout_height="match_parent"
+            android:gravity="center_horizontal"
             android:orientation="vertical">
 
             <ImageView
-                android:layout_width="80dp"
-                android:layout_height="80dp"
-                android:layout_marginBottom="24dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_marginBottom="16dp"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_error"
                 app:tint="@color/error" />
@@ -502,12 +502,17 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_error_back"
+                style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginBottom="12dp"
-                android:paddingHorizontal="24dp"
+                android:paddingHorizontal="16dp"
                 android:text="@string/error_action_back"
-                android:textAllCaps="false" />
+                android:textAllCaps="false"
+                app:icon="@drawable/ic_arrow_back"
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconTint="@color/ar_text_primary" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_open_device_list"

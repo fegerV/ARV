@@ -85,6 +85,18 @@ class MainViewModel @Inject constructor(
     private var lastForceDownload = false
 
     /**
+     * Request parameters are captured per preparation. Reading the mutable
+     * "last*" fields from a coroutine lets a newer request silently change the
+     * behaviour of an older one that is still finishing.
+     */
+    private data class Request(
+        val forceRefresh: Boolean,
+        val preferOffline: Boolean,
+        val downloadOnly: Boolean,
+        val forceDownload: Boolean,
+    )
+
+    /**
      * Entry point used by QR scan, deep link, saved code, retry and update.
      * Navigation is emitted only after a complete, verified package exists.
      */
@@ -116,6 +128,7 @@ class MainViewModel @Inject constructor(
         lastPreferOffline = preferOffline
         lastDownloadOnly = downloadOnly
         lastForceDownload = forceDownload
+        val request = Request(forceRefresh, preferOffline, downloadOnly, forceDownload)
 
         activeJob?.cancel()
         progressJob?.cancel()
@@ -125,7 +138,9 @@ class MainViewModel @Inject constructor(
         activeJob = viewModelScope.launch {
             val collector = launch {
                 offline.progress(id).collect { progress ->
-                    if (gen == generation && isActive && progress.status != DownloadStatus.QUEUED) {
+                    // Terminal states (READY/FAILED/CANCELLED) must not replace
+                    // the navigation or error screen that is being prepared.
+                    if (gen == generation && isActive && progress.status == DownloadStatus.DOWNLOADING) {
                         _uiState.value = UiState.Preparing(id, progress.stage, progress)
                     }
                 }
@@ -134,11 +149,11 @@ class MainViewModel @Inject constructor(
             try {
                 var serverError: ViewerError? = null
                 val manifest = withContext(ioDispatcher) {
-                    val local = if (!forceRefresh && !forceDownload) offline.readyPackage(id) else null
-                    if (preferOffline || local != null) {
+                    val local = if (!request.forceRefresh && !request.forceDownload) offline.readyPackage(id) else null
+                    if (request.preferOffline || local != null) {
                         local?.manifest ?: offline.readyPackage(id)?.manifest
                     } else {
-                        val result = repository.loadManifest(id, forceRefresh)
+                        val result = repository.loadManifest(id, request.forceRefresh)
                         serverError = result.exceptionOrNull() as? ViewerError
                         result.getOrNull()?.takeUnless { verifier.isExpiredOrDeactivated(it) }?.let {
                             verifier.allowAfterServerConfirmation(id)
@@ -163,7 +178,7 @@ class MainViewModel @Inject constructor(
                     }
                     val verified = withContext(ioDispatcher) { offline.readyPackage(id) }
                     if (verified != null) {
-                        proceed(id, verified.manifest, gen, fallbackUsed = true)
+                        proceed(id, verified.manifest, gen, fallbackUsed = true, request = request)
                     } else {
                         fail(
                             gen,
@@ -184,7 +199,7 @@ class MainViewModel @Inject constructor(
                     return@launch
                 }
 
-                proceed(id, manifest, gen, fallbackUsed = false)
+                proceed(id, manifest, gen, fallbackUsed = false, request = request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -196,9 +211,19 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    private suspend fun proceed(id: String, manifest: ru.neuroimagen.arviewer.data.model.ViewerManifest, gen: Int, fallbackUsed: Boolean) {
+    private suspend fun proceed(
+        id: String,
+        manifest: ru.neuroimagen.arviewer.data.model.ViewerManifest,
+        gen: Int,
+        fallbackUsed: Boolean,
+        request: Request,
+    ) {
         val result = withContext(ioDispatcher) {
-            offline.ensureReady(manifest, id, force = lastForceDownload && !lastPreferOffline && !fallbackUsed)
+            offline.ensureReady(
+                manifest,
+                id,
+                force = request.forceDownload && !request.preferOffline && !fallbackUsed,
+            )
         }
         if (gen != generation || activeJob?.isActive != true) return
         progressJob?.cancel()
@@ -226,7 +251,7 @@ class MainViewModel @Inject constructor(
                         status = status,
                     ),
                 )
-                if (lastDownloadOnly) {
+                if (request.downloadOnly) {
                     _uiState.value = UiState.Downloaded(id)
                 } else {
                     _uiState.value = UiState.NavigateToAr(
@@ -237,13 +262,27 @@ class MainViewModel @Inject constructor(
                 }
             }
             is EnsureResult.Failed -> {
+                val expired = result.reason == "expired"
                 if (!result.offlineAvailable) {
-                    savedCodes.setStatus(id, ru.neuroimagen.arviewer.data.offline.DownloadStatus.FAILED)
+                    savedCodes.setStatus(
+                        id,
+                        if (expired) {
+                            ru.neuroimagen.arviewer.data.offline.DownloadStatus.EXPIRED
+                        } else {
+                            ru.neuroimagen.arviewer.data.offline.DownloadStatus.FAILED
+                        },
+                    )
                 }
                 fail(
                     gen,
-                    ViewerError.Network(result.reason),
-                    retryable = !result.cancelled,
+                    if (expired) {
+                        ViewerError.Unavailable(
+                            ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED,
+                        )
+                    } else {
+                        ViewerError.Network(result.reason)
+                    },
+                    retryable = !result.cancelled && !expired,
                     offlineAvailable = result.offlineAvailable,
                 )
             }
@@ -252,6 +291,7 @@ class MainViewModel @Inject constructor(
 
     private fun fail(gen: Int, error: ViewerError, retryable: Boolean, offlineAvailable: Boolean) {
         if (gen != generation) return
+        progressJob?.cancel()
         crashLogger.log("prepare failed for id=${LogRedactor.redactForLog(lastAttemptedUniqueId.orEmpty())}: ${error.javaClass.simpleName}")
         _uiState.value = UiState.Error(
             viewerError = error,

@@ -24,12 +24,15 @@
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
         android:layout_marginTop="8dp"
-        android:background="@color/ar_surface"
+        android:background="@drawable/saved_search_background"
+        android:drawableStart="@drawable/ic_search_24"
+        android:drawablePadding="8dp"
+        android:drawableTint="@color/ar_text_secondary"
         android:hint="@string/saved_codes_search"
         android:importantForAutofill="no"
         android:inputType="text"
         android:minHeight="48dp"
-        android:paddingHorizontal="16dp"
+        android:paddingHorizontal="14dp"
         android:textColor="@color/ar_text_primary"
         android:textColorHint="@color/ar_text_secondary" />
 
@@ -111,6 +114,7 @@
             android:visibility="gone">
 
             <TextView
+                android:id="@+id/text_empty"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center"
@@ -124,7 +128,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:minHeight="48dp"
-            android:paddingHorizontal="4dp"
+                android:paddingHorizontal="24dp"
                 android:text="@string/saved_empty_scan"
                 android:textAllCaps="false"
                 android:textColor="@color/ar_background"

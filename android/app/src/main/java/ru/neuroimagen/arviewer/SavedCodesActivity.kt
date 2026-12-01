@@ -8,6 +8,7 @@ import android.text.TextWatcher
 import android.text.format.Formatter
 import android.view.View
 import android.widget.EditText
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -155,9 +156,15 @@ class SavedCodesActivity : AppCompatActivity() {
         }
     }
 
-    private fun refresh() {
+    private fun refresh(rebindPreviews: Boolean = false) {
+        val fallbackTitle = getString(R.string.saved_title_fallback)
+        val normalizedQuery = query.trim()
         val visible = savedCodeStore.all()
-            .filter { it.displayName.contains(query, ignoreCase = true) }
+            .filter { code ->
+                normalizedQuery.isEmpty() ||
+                    code.displayName.ifBlank { fallbackTitle }.contains(normalizedQuery, ignoreCase = true) ||
+                    code.orderNumber?.contains(normalizedQuery, ignoreCase = true) == true
+            }
             .filter { code ->
                 when (filter) {
                     Filter.OFFLINE -> code.status == DownloadStatus.READY
@@ -167,7 +174,18 @@ class SavedCodesActivity : AppCompatActivity() {
             }
             .sortedByDescending { it.lastOpenedAtMillis }
         binding.emptyState.visibility = if (visible.isEmpty()) View.VISIBLE else View.GONE
-        adapter.submitList(visible)
+        binding.textEmpty.setText(
+            if (normalizedQuery.isNotEmpty() || filter != Filter.ALL) {
+                R.string.saved_empty_search
+            } else {
+                R.string.saved_empty
+            },
+        )
+        adapter.submitList(visible) {
+            // Preview files are generated outside the SavedCode record, so the
+            // diff cannot detect them. Rebind visible cards once they exist.
+            if (rebindPreviews) adapter.notifyItemRangeChanged(0, adapter.itemCount)
+        }
     }
 
     /**
@@ -197,7 +215,8 @@ class SavedCodesActivity : AppCompatActivity() {
             savedCodeStore.save(
                 SavedCode(
                     uniqueId = uniqueId,
-                    displayName = getString(R.string.saved_title_fallback),
+                    // Stored blank so the gallery can localise the neutral title.
+                    displayName = "",
                     orderNumber = null,
                     publicLink = PublicLinks.canonical(uniqueId),
                     addedAtMillis = now,
@@ -210,6 +229,9 @@ class SavedCodesActivity : AppCompatActivity() {
         startActivity(Intent(this, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, uniqueId)
             putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_AR)
+            // A newly scanned code is checked against the server; the pipeline
+            // still falls back to a verified local package when offline.
+            putExtra(MainActivity.EXTRA_PREPARE_FORCE_REFRESH, true)
         })
     }
 
@@ -239,31 +261,31 @@ class SavedCodesActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshJob?.cancel()
-        refreshJob = lifecycleScope.launch(Dispatchers.IO) {
-            savedCodeStore.all().forEach { code ->
-                val manifest = offlineFileStore.readManifest(code.uniqueId)
-                val expired = verifier.isRevoked(code.uniqueId) || (manifest != null && verifier.isExpiredOrDeactivated(manifest))
-                val verified = offlineRepository.readyPackage(code.uniqueId) != null
-                val next = when {
-                    expired -> DownloadStatus.EXPIRED
-                    verified -> DownloadStatus.READY
-                    else -> DownloadStatus.QUEUED
-                }
-                if (next != code.status) savedCodeStore.setStatus(code.uniqueId, next)
-                try {
-                    previews.backfill(code.uniqueId)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    // Retry missing previews next time the gallery is opened.
-                }
-                withContext(Dispatchers.Main) {
-                    refresh()
-                    val position = adapter.currentList.indexOfFirst { it.uniqueId == code.uniqueId }
-                    if (position >= 0) adapter.notifyItemChanged(position)
+        refreshJob = lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                savedCodeStore.all().forEach { code ->
+                    val manifest = offlineFileStore.readManifest(code.uniqueId)
+                    val expired = verifier.isRevoked(code.uniqueId) ||
+                        (manifest != null && verifier.isExpiredOrDeactivated(manifest))
+                    val verified = offlineRepository.readyPackage(code.uniqueId) != null
+                    val next = when {
+                        expired -> DownloadStatus.EXPIRED
+                        verified -> DownloadStatus.READY
+                        code.status == DownloadStatus.EXPIRED -> DownloadStatus.EXPIRED
+                        else -> DownloadStatus.QUEUED
+                    }
+                    if (next != code.status) savedCodeStore.setStatus(code.uniqueId, next)
+                    try {
+                        previews.backfill(code.uniqueId)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // Retry missing previews next time the gallery is opened.
+                    }
                 }
             }
-            withContext(Dispatchers.Main) { refresh() }
+            // One list submission for the whole pass instead of one per card.
+            refresh(rebindPreviews = true)
         }
     }
 
@@ -336,7 +358,18 @@ class SavedCodesActivity : AppCompatActivity() {
 
     private fun showCode(code: SavedCode) {
         val qrBinding = DialogSavedCodeQrBinding.inflate(layoutInflater)
-        qrBinding.imageSavedQr.setImageBitmap(QrBitmap.encode(PublicLinks.canonical(code)))
+        // Keep the QR inside the dialog on 320 dp screens and in large font modes.
+        val density = resources.displayMetrics.density
+        val maxSize = (280 * density).toInt()
+        val available = resources.displayMetrics.widthPixels - (96 * density).toInt()
+        val qrSize = minOf(maxSize, available).coerceAtLeast((160 * density).toInt())
+        qrBinding.imageSavedQr.layoutParams = qrBinding.imageSavedQr.layoutParams.apply {
+            width = qrSize
+            height = qrSize
+        }
+        qrBinding.imageSavedQr.setImageBitmap(
+            QrBitmap.encode(PublicLinks.canonical(code), sizePx = maxOf(640, qrSize)),
+        )
         val dialog = AlertDialog.Builder(this)
             .setView(qrBinding.root)
             .show()
@@ -369,9 +402,25 @@ class SavedCodesActivity : AppCompatActivity() {
             .setTitle(R.string.saved_remove_files)
             .setMessage(R.string.saved_confirm_remove)
             .setPositiveButton(R.string.saved_remove_files) { _, _ ->
-                deleteHeavyFiles(code.uniqueId)
-                savedCodeStore.setStatus(code.uniqueId, DownloadStatus.QUEUED)
-                refresh()
+                lifecycleScope.launch {
+                    try {
+                        withContext(Dispatchers.IO) {
+                            // Keep the gallery preview before the marker is deleted.
+                            previews.backfill(code.uniqueId)
+                            deleteHeavyFiles(code.uniqueId)
+                            savedCodeStore.setStatus(code.uniqueId, DownloadStatus.QUEUED)
+                        }
+                        refresh(rebindPreviews = true)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@SavedCodesActivity,
+                            R.string.saved_operation_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
             }
             .setNegativeButton(R.string.close, null)
             .show()
@@ -382,9 +431,26 @@ class SavedCodesActivity : AppCompatActivity() {
             .setTitle(R.string.saved_remove_code)
             .setMessage(R.string.saved_confirm_remove)
             .setPositiveButton(R.string.saved_remove_code) { _, _ ->
-                offlineFileStore.deletePackage(code.uniqueId)
-                savedCodeStore.remove(code.uniqueId)
-                refresh()
+                val pending = refreshJob
+                pending?.cancel()
+                lifecycleScope.launch {
+                    try {
+                        pending?.join()
+                        withContext(Dispatchers.IO) {
+                            offlineFileStore.deletePackage(code.uniqueId)
+                            savedCodeStore.remove(code.uniqueId)
+                        }
+                        refresh()
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(
+                            this@SavedCodesActivity,
+                            R.string.saved_operation_failed,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
             }
             .setNegativeButton(R.string.close, null)
             .show()

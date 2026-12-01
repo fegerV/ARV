@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == RESULT_OK) {
             val uniqueId = result.data?.getStringExtra(QrScannerActivity.EXTRA_UNIQUE_ID)
             if (!uniqueId.isNullOrBlank()) {
-                submitResolvedUniqueId(uniqueId, fromQrScan = true)
+                submitResolvedUniqueId(uniqueId, freshLookup = true)
             }
         }
     }
@@ -265,7 +265,7 @@ class MainActivity : AppCompatActivity() {
                 scanBarcodeFromImage(imageUri)
             }
             if (uniqueId != null) {
-                submitResolvedUniqueId(uniqueId, fromQrScan = true)
+                submitResolvedUniqueId(uniqueId, freshLookup = true)
             } else {
                 viewModel.resetToInput()
                 Toast.makeText(
@@ -327,7 +327,7 @@ class MainActivity : AppCompatActivity() {
         val uniqueId = UniqueIdParser.parseFromUri(data) ?: return
         if (uniqueId.isNotBlank()) {
             intent.data = null
-            submitResolvedUniqueId(uniqueId)
+            submitResolvedUniqueId(uniqueId, freshLookup = true)
         }
     }
 
@@ -378,38 +378,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * @param fromQrScan true when user just scanned a QR (camera or gallery) — skips manifest cache so the correct content loads.
+     * @param freshLookup true for a freshly scanned QR or an opened public link:
+     *                    the server manifest is checked first, with a verified
+     *                    local package as the offline fallback.
      */
-    private fun openViewer(uniqueId: String, fromQrScan: Boolean = false) {
+    private fun openViewer(uniqueId: String, freshLookup: Boolean = false) {
         // Pre-flight: check ARCore support BEFORE heavy network loading
         if (!ArSessionHelper.isArCoreSupported(this)) {
             showDeviceNotSupportedPanel(uniqueId)
             return
         }
-        viewModel.prepare(uniqueId)
+        // A freshly scanned code must be checked against the server so a
+        // replaced marker/video is picked up. Offline scans still fall back to
+        // the verified persistent package inside the preparation pipeline.
+        viewModel.prepare(uniqueId, forceRefresh = freshLookup)
     }
 
     private fun submitResolvedUniqueId(
         uniqueId: String,
-        fromQrScan: Boolean = false,
-        updateInputField: Boolean = true,
+        freshLookup: Boolean = false,
     ) {
-        openViewer(uniqueId, fromQrScan = fromQrScan)
-    }
-
-    private fun parseInputUniqueId(input: String): String? {
-        val uniqueId = UniqueIdParser.extractFromInput(input)
-        if (uniqueId != null) {
-            return uniqueId
-        }
-
-        val errorMsg = if (UniqueIdParser.looksLikeUrl(input)) {
-            getString(R.string.error_invalid_link_format)
-        } else {
-            getString(R.string.error_invalid_unique_id)
-        }
-        Toast.makeText(this, errorMsg, Toast.LENGTH_LONG).show()
-        return null
+        openViewer(uniqueId, freshLookup = freshLookup)
     }
 
     private fun showDeviceNotSupportedPanel(uniqueId: String) {
@@ -428,7 +417,7 @@ class MainActivity : AppCompatActivity() {
                     showMainPanel()
                     openDemoMode()
                 } else {
-                    submitResolvedUniqueId(uniqueId, updateInputField = false)
+                    submitResolvedUniqueId(uniqueId)
                 }
             }
         }

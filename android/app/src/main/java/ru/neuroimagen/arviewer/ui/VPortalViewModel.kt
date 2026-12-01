@@ -150,12 +150,15 @@ class VPortalViewModel @Inject constructor(
                     BitmapFactory.decodeFile(offlineMarker.absolutePath)?.let { return scaleForArCore(it) }
                 }
                 val absoluteUrl = absoluteMarkerUrl(url)
-                MarkerCache.get(appContext, uniqueId)
+                // Revisions are cache keys: a replaced marker must never be
+                // served from a cache entry created for the previous image.
+                val markerKey = if (revision.isNullOrBlank()) uniqueId else "$uniqueId@$revision"
+                MarkerCache.get(appContext, markerKey)
                     ?: run {
                         val response = viewerApi.downloadImage(absoluteUrl)
                         if (!response.isSuccessful) return null
                         val bytes = response.body()?.bytes() ?: return null
-                        MarkerCache.put(appContext, uniqueId, bytes)
+                        MarkerCache.put(appContext, markerKey, bytes)
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     }
             }

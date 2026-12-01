@@ -34,8 +34,9 @@ class GalleryAcceptanceTest {
         try {
             for (width in listOf(320, 360, 393, 412)) {
                 for (font in listOf(1.0, 1.5)) {
-                    device.executeShellCommand("wm density 160")
-                    device.executeShellCommand("wm size ${width}x850")
+                    val density = if (font > 1.0) 200 else 160
+                    device.executeShellCommand("wm density $density")
+                    device.executeShellCommand("wm size ${width * density / 160}x${850 * density / 160}")
                     device.executeShellCommand("settings put system font_scale $font")
                     ActivityScenario.launch<SavedCodesActivity>(Intent(context, SavedCodesActivity::class.java)).use {
                         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "recycler_saved_codes")), 10000))
@@ -44,10 +45,25 @@ class GalleryAcceptanceTest {
                         assertEquals("Legacy markers must get previews without a manifest or network", 12, previewCount())
                         device.waitForIdle()
                         val toolbar = device.findObject(By.text(context.getString(R.string.saved_codes_title)))
-                        assertTrue("Toolbar must avoid status bar", toolbar.visibleBounds.top > 0)
+                        assertNotNull("Toolbar title must be visible", toolbar)
+                        assertTrue("Toolbar must avoid status bar", toolbar!!.visibleBounds.top > 0)
                         val buttons = device.findObjects(By.res(context.packageName, "button_saved_primary"))
                         assertTrue(buttons.isNotEmpty())
                         assertTrue(buttons.all { button -> button.visibleBounds.width() >= 100 })
+                        // The grid keeps two columns while the effective width stays
+                        // above 320 dp; a large font scale narrows it on purpose, so
+                        // the column count is only asserted at the normal scale.
+                        if (font <= 1.0) {
+                            val firstRowTop = buttons.minOf { it.visibleBounds.top }
+                            assertTrue(
+                                "Two cards must share the first row at the normal font scale",
+                                buttons.count { it.visibleBounds.top == firstRowTop } >= 2,
+                            )
+                        }
+                        assertTrue(
+                            "Cards must not overflow the screen",
+                            buttons.all { it.visibleBounds.right <= device.displayWidth },
+                        )
                         capture("gallery-${width}-font-$font")
                         if (width == 393 && font == 1.0) {
                             device.findObjects(By.res(context.packageName, "button_saved_more")).first().click()
@@ -59,6 +75,12 @@ class GalleryAcceptanceTest {
                             device.pressBack()
                             device.findObject(By.res(context.packageName, "filter_favorites")).click()
                             capture("favorites")
+                            val search = device.findObject(By.res(context.packageName, "edit_saved_search"))
+                            search.click()
+                            search.text = "no matching story"
+                            assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "button_empty_scan")), 3000))
+                            capture("search-empty-keyboard")
+                            device.pressBack()
                         }
                     }
                 }

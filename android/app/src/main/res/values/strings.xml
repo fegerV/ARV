@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="saved_save">Сохранить</string>
+    <string name="saved_operation_failed">Не удалось изменить сохранённую историю. Повторите попытку.</string>
     <string name="record_quality_unavailable">Запись недоступна</string>
     <!-- App Name & Description -->
     <string name="app_name">V-Portal</string>
@@ -136,11 +137,11 @@
     <string name="saved_codes_title">Мои коды</string>
     <string name="saved_codes_search">Поиск по названию</string>
     <string name="saved_filter_all">Все</string>
-    <string name="saved_filter_offline">Доступные офлайн</string>
+    <string name="saved_filter_offline">Офлайн</string>
     <string name="saved_filter_favorites">Избранное</string>
     <string name="saved_filter_need_download">Требуют загрузки</string>
     <string name="saved_open">Открыть AR</string>
-    <string name="saved_download">Скачать историю</string>
+    <string name="saved_download">Загрузить</string>
     <string name="saved_update">Обновить</string>
     <string name="saved_rename">Переименовать</string>
     <string name="saved_show_code">Показать код</string>
@@ -152,7 +153,8 @@
     <string name="saved_actions">Действия</string>
     <string name="saved_qr_hint">Покажите этот QR-код, чтобы открыть историю</string>
     <string name="saved_favorite_remove">Убрать из избранного</string>
-    <string name="saved_empty_scan">Сканировать QR</string>
+    <string name="saved_empty_scan">Сканировать QR-код</string>
+    <string name="saved_empty_search">Ничего не найдено. Измените запрос или фильтр.</string>
     <string name="saved_title_fallback">AR-история</string>
     <string name="saved_preview_cd">Предпросмотр AR-истории</string>
     <string name="saved_info">Информация</string>
@@ -245,7 +247,7 @@ V-Portal / Vertex Art<br/><br/>
     <string name="prepare_stage_marker">Загрузка изображения-маркера</string>
     <string name="prepare_stage_video">Загрузка видео</string>
     <string name="prepare_stage_verifying">Проверка целостности файлов</string>
-    <string name="prepare_stage_ready">Подготовка AR завершена</string>
+    <string name="prepare_stage_ready">Подготовка ARCore</string>
     <string name="preparing_progress_format">%1$s из %2$s МБ</string>
     <string name="download_complete">История загружена и готова офлайн</string>
     <string name="download_cancel">Отменить загрузку</string>
