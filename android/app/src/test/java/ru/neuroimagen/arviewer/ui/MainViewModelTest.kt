@@ -19,6 +19,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import ru.neuroimagen.arviewer.data.model.ContentUnavailableReason
 import ru.neuroimagen.arviewer.data.model.ViewerError
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.model.ViewerManifestVideo
@@ -139,6 +140,25 @@ class MainViewModelTest {
         assertTrue(state.retryable)
         assertFalse(state.offlineAvailable)
         assertEquals("offline-id", viewModel.lastAttemptedUniqueId)
+    }
+
+    @Test
+    fun `server confirmed expiry never uses the offline fallback`() = runTest {
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(sampleManifest("expired-id"))))
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ ->
+                Result.failure(ViewerError.Unavailable(ContentUnavailableReason.SUBSCRIPTION_EXPIRED))
+            },
+            offline,
+        )
+
+        viewModel.prepare("expired-id")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as MainViewModel.UiState.Error
+        assertFalse(state.retryable)
+        assertFalse(state.offlineAvailable)
+        assertEquals(0, offline.ensureCalls)
     }
 
     @Test

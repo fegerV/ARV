@@ -126,21 +126,37 @@ class MainViewModel @Inject constructor(
                 }
             }
             try {
+                var serverError: ViewerError? = null
                 val manifest = withContext(ioDispatcher) {
-                    when {
-                        preferOffline -> verifier.readManifest(id)
-                        else -> repository.loadManifest(id, forceRefresh).getOrNull()
+                    if (preferOffline) {
+                        verifier.readManifest(id)
+                    } else {
+                        val result = repository.loadManifest(id, forceRefresh)
+                        serverError = result.exceptionOrNull() as? ViewerError
+                        result.getOrNull()
                     }
                 }
 
                 if (manifest == null) {
+                    // A server-confirmed restriction must never be bypassed by
+                    // an old local copy; only network/unknown failures fall back.
+                    if (serverError is ViewerError.Unavailable) {
+                        val reason = (serverError as ViewerError.Unavailable).reason
+                        if (reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED ||
+                            reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE
+                        ) {
+                            savedCodes.setStatus(id, ru.neuroimagen.arviewer.data.offline.DownloadStatus.EXPIRED)
+                            fail(gen, serverError!!, retryable = false, offlineAvailable = false)
+                            return@launch
+                        }
+                    }
                     val verified = withContext(ioDispatcher) { offline.readyPackage(id) }
                     if (verified != null) {
                         proceed(id, verified.manifest, gen, fallbackUsed = true)
                     } else {
                         fail(
                             gen,
-                            ViewerError.Network("offline"),
+                            serverError ?: ViewerError.Network("offline"),
                             retryable = true,
                             offlineAvailable = false,
                         )

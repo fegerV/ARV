@@ -48,6 +48,7 @@ class SavedCodesActivity : AppCompatActivity() {
     @Inject lateinit var savedCodeStore: SavedCodeStore
     @Inject lateinit var offlineRepository: OfflineContentRepository
     @Inject lateinit var offlineFileStore: OfflineFileStore
+    @Inject lateinit var verifier: ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
 
     private var filter: Filter = Filter.ALL
     private var query = ""
@@ -239,8 +240,11 @@ class SavedCodesActivity : AppCompatActivity() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
             savedCodeStore.all().forEach { code ->
+                val manifest = offlineFileStore.readManifest(code.uniqueId)
+                val expired = manifest != null && verifier.isExpiredOrDeactivated(manifest)
                 val verified = offlineRepository.readyPackage(code.uniqueId) != null
                 val next = when {
+                    expired -> DownloadStatus.EXPIRED
                     verified -> DownloadStatus.READY
                     code.status == DownloadStatus.QUEUED ||
                         code.status == DownloadStatus.CANCELLED ||
