@@ -104,10 +104,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -prop persist.sys.locale=ru-RU
-          script: |
-            cd android
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
-            adb pull /sdcard/Android/data/ru.neuroimagen.arviewer/files/acceptance ../artifacts/android-acceptance
+          script: bash scripts/android-emulator-acceptance.sh
 
       - name: Upload emulator evidence
         if: always()
