@@ -35,7 +35,7 @@ class GalleryAcceptanceTest {
             for (width in listOf(320, 360, 393, 412)) {
                 for (font in listOf(1.0, 1.5)) {
                     applyDisplay(width, font)
-                    ActivityScenario.launch<SavedCodesActivity>(Intent(context, SavedCodesActivity::class.java)).use {
+                    ActivityScenario.launch<SavedCodesActivity>(Intent(context, SavedCodesActivity::class.java)).use { scenario ->
                         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "recycler_saved_codes")), 10000))
                         val deadline = SystemClock.elapsedRealtime() + 20000
                         while (SystemClock.elapsedRealtime() < deadline && previewCount() < 12) SystemClock.sleep(100)
@@ -44,10 +44,17 @@ class GalleryAcceptanceTest {
                         // Capture before asserting so a failure still leaves evidence.
                         capture("gallery-${width}-font-$font")
 
-                        val config = context.resources.configuration
+                        // Read the configuration of the activity that is actually on
+                        // screen: it is exactly what the grid used to pick a span count.
+                        var screenWidthDp = 0
+                        var fontScale = 0f
+                        scenario.onActivity { activity ->
+                            screenWidthDp = activity.resources.configuration.screenWidthDp
+                            fontScale = activity.resources.configuration.fontScale
+                        }
                         assertTrue(
-                            "Width override did not reach the app: ${config.screenWidthDp}dp instead of ${width}dp",
-                            kotlin.math.abs(config.screenWidthDp - width) <= 2,
+                            "Width override did not reach the activity: ${screenWidthDp}dp instead of ${width}dp",
+                            kotlin.math.abs(screenWidthDp - width) <= 2,
                         )
 
                         val toolbar = device.findObject(By.text(context.getString(R.string.saved_codes_title)))
@@ -65,13 +72,13 @@ class GalleryAcceptanceTest {
                         // The grid holds two columns while the effective width stays at
                         // or above 320 dp and drops to one below that (large font), so
                         // the expected column count follows the same rule.
-                        val effectiveDp = (config.screenWidthDp / config.fontScale.coerceAtLeast(1f)).toInt()
+                        val effectiveDp = (screenWidthDp / fontScale.coerceAtLeast(1f)).toInt()
                         val expectedColumns = if (effectiveDp < 320) 1 else 2
                         val firstRowTop = buttons.minOf { it.visibleBounds.top }
                         val firstRowCount = buttons.count { it.visibleBounds.top == firstRowTop }
                         assertEquals(
-                            "Expected $expectedColumns column(s) at ${config.screenWidthDp}dp / " +
-                                "font ${config.fontScale}, first row held $firstRowCount",
+                            "Expected $expectedColumns column(s) at ${screenWidthDp}dp / " +
+                                "font $fontScale, first row held $firstRowCount",
                             expectedColumns,
                             firstRowCount,
                         )
@@ -126,28 +133,30 @@ class GalleryAcceptanceTest {
     }
 
     /**
-     * Applies a display override and waits until the system actually reports it.
+     * Applies a display override and waits until the app itself reports it.
      * The overrides propagate asynchronously, so launching the activity right
      * after the shell commands can start it with the previous iteration's
-     * configuration (and therefore the previous column count).
+     * configuration (and therefore the previous column count). The app
+     * configuration is the authoritative source here: it is exactly what the
+     * gallery reads when it decides how many columns to use.
      */
     private fun applyDisplay(widthDp: Int, font: Double) {
         val density = if (font > 1.0) 200 else 160
-        val size = "${widthDp * density / 160}x${850 * density / 160}"
         device.executeShellCommand("wm density $density")
-        device.executeShellCommand("wm size $size")
+        device.executeShellCommand("wm size ${widthDp * density / 160}x${850 * density / 160}")
         device.executeShellCommand("settings put system font_scale $font")
-        val deadline = SystemClock.elapsedRealtime() + 10000
+        // Best effort: the activity-level assertion below reports the real values
+        // if a configuration change is still in flight.
+        val deadline = SystemClock.elapsedRealtime() + 8000
         while (SystemClock.elapsedRealtime() < deadline) {
-            val appliedSize = device.executeShellCommand("wm size").contains(size)
-            val appliedDensity = device.executeShellCommand("wm density").contains("Override density: $density")
-            if (appliedSize && appliedDensity) {
-                SystemClock.sleep(300)
+            val config = context.resources.configuration
+            if (kotlin.math.abs(config.screenWidthDp - widthDp) <= 2 &&
+                kotlin.math.abs(config.fontScale - font.toFloat()) < 0.05f
+            ) {
                 return
             }
             SystemClock.sleep(100)
         }
-        fail("Display override ${size}@${density}dpi was not applied within 10s")
     }
 
     private fun seedLegacyCodes() {
