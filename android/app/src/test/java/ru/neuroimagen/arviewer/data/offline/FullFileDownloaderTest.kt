@@ -29,7 +29,7 @@ class FullFileDownloaderTest {
         server.start()
         try {
             val target = File(temp.root, "video.mp4")
-            val ok = FullFileDownloader(OkHttpClient()).download(
+            val ok = FullFileDownloader(OkHttpClient()).downloadDefault(
                 initialUrl = server.url("/v").toString(),
                 target = target,
                 expectedSize = 5L,
@@ -52,7 +52,7 @@ class FullFileDownloaderTest {
         try {
             val target = File(temp.root, "refresh.mp4")
             var refreshed = false
-            val ok = FullFileDownloader(OkHttpClient()).download(
+            val ok = FullFileDownloader(OkHttpClient()).downloadDefault(
                 initialUrl = server.url("/expired").toString(),
                 target = target,
                 expectedSize = 5L,
@@ -81,7 +81,7 @@ class FullFileDownloaderTest {
             val target = File(temp.root, "resume.mp4")
             val part = File(temp.root, "resume.mp4.part")
             part.writeText("hel")
-            val ok = FullFileDownloader(OkHttpClient()).download(
+            val ok = FullFileDownloader(OkHttpClient()).downloadDefault(
                 initialUrl = server.url("/v").toString(),
                 target = target,
                 expectedSize = 5L,
@@ -104,7 +104,7 @@ class FullFileDownloaderTest {
         server.start()
         try {
             val target = File(temp.root, "cancel.mp4")
-            val ok = FullFileDownloader(OkHttpClient()).download(
+            val ok = FullFileDownloader(OkHttpClient()).downloadDefault(
                 initialUrl = server.url("/v").toString(),
                 target = target,
                 expectedSize = 5L,
@@ -125,7 +125,7 @@ class FullFileDownloaderTest {
         server.start()
         try {
             val target = File(temp.root, "bad.mp4")
-            val ok = FullFileDownloader(OkHttpClient()).download(
+            val ok = FullFileDownloader(OkHttpClient()).downloadDefault(
                 initialUrl = server.url("/v").toString(),
                 target = target,
                 expectedSize = 99L,
@@ -138,3 +138,20 @@ class FullFileDownloaderTest {
         }
     }
 }
+
+/** Keeps the original default-argument call style while the production class
+ * implements a parameter-complete [FileDownloader] interface. */
+private suspend fun FullFileDownloader.downloadDefault(
+    initialUrl: String,
+    target: File,
+    expectedSize: Long?,
+    expectedChecksum: String?,
+    part: File = File(target.parentFile, "${target.name}.part"),
+    onProgress: (Long, Long?) -> Unit = { _, _ -> },
+    isCancelled: () -> Boolean = { false },
+    refreshUrl: suspend () -> String? = { null },
+    maxAttempts: Int = 3,
+): Boolean = download(
+    initialUrl, target, expectedSize, expectedChecksum,
+    part, onProgress, isCancelled, refreshUrl, maxAttempts,
+)

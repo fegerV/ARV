@@ -65,7 +65,14 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
+          set -o pipefail
+          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace 2>&1 | tee /tmp/android-gradle.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "^(e: |FAILURE:|Execution failed|What went wrong|> Task .*FAILED|.*error: )" /tmp/android-gradle.log \
+              | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$status"
+          fi
 
       - name: Upload test and lint reports
         if: always()
