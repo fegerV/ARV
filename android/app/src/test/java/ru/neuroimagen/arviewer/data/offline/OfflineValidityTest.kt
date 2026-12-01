@@ -19,6 +19,7 @@ class OfflineValidityTest {
     @Test
     fun `expired marker is rejected`() {
         assertFalse(validity.isUsable(manifest(status = "active", expires = "2000-01-01T00:00:00")))
+        assertFalse(validity.isUsable(manifest(status = "active", expires = "2000-01-01T00:00:00Z")))
     }
 
     @Test

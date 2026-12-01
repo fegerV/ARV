@@ -20,13 +20,30 @@ class OfflineValidity(private val nowMillis: () -> Long = System::currentTimeMil
     }
 
     private fun String.toEpochMillis(): Long? {
-        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-            isLenient = false
+        for (pattern in PATTERNS) {
+            val format = SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            val position = ParsePosition(0)
+            val value = format.parse(this, position) ?: continue
+            val rest = substring(position.index)
+            // Accept "Z", fractional seconds and numeric UTC offsets; reject
+            // trailing garbage so a malformed timestamp is ignored.
+            if (rest.isBlank() || rest.startsWith("Z") || rest.startsWith(".") ||
+                rest.startsWith("+") || rest.startsWith("-")
+            ) {
+                return value.time
+            }
         }
-        val position = ParsePosition(0)
-        val value = parse(this, position) ?: return null
-        if (position.index < length && this[position.index] != '.') return null
-        return value.time
+        return null
+    }
+
+    private companion object {
+        val PATTERNS = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm",
+            "yyyy-MM-dd",
+        )
     }
 }
