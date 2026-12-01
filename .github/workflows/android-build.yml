@@ -13,6 +13,10 @@ on:
         type: choice
         options: [apk, aab, both]
 
+permissions:
+  contents: read
+  actions: read
+
 defaults:
   run:
     shell: bash
@@ -199,3 +203,30 @@ jobs:
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 90
+
+      - name: Download previous signed 1.1.0 for upgrade acceptance
+        if: inputs.build_type != 'apk'
+        uses: actions/download-artifact@v4
+        with:
+          name: vportal-1.1.0-release-apk
+          run-id: 46535224767
+          github-token: ${{ github.token }}
+          path: artifacts/previous-release
+
+      - name: Signed upgrade and offline reboot acceptance
+        if: inputs.build_type != 'apk'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: python3 scripts/android-upgrade-acceptance.py artifacts/previous-release/app-release.apk android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload signed upgrade evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vportal-1.1.1-upgrade-acceptance
+          path: artifacts/android-upgrade
+          if-no-files-found: warn

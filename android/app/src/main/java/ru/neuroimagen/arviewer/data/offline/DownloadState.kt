@@ -1,5 +1,7 @@
 package ru.neuroimagen.arviewer.data.offline
 
+import com.google.gson.annotations.SerializedName
+
 /**
  * State of a locally stored AR package. Persisted as JSON, so keep it stable.
  */
@@ -43,15 +45,15 @@ enum class DownloadStage {
  * A code saved by the user. No technical URL is stored in the user-visible name.
  */
 data class SavedCode(
-    val uniqueId: String,
-    var displayName: String,
-    val orderNumber: String? = null,
-    val publicLink: String,
-    val addedAtMillis: Long,
-    var lastOpenedAtMillis: Long = 0L,
-    var lastUpdatedAtMillis: Long = 0L,
-    var isFavorite: Boolean = false,
-    var status: DownloadStatus = DownloadStatus.QUEUED,
+    @SerializedName(value = "uniqueId", alternate = ["a"]) val uniqueId: String,
+    @SerializedName(value = "displayName", alternate = ["b"]) var displayName: String,
+    @SerializedName(value = "orderNumber", alternate = ["c"]) val orderNumber: String? = null,
+    @SerializedName(value = "publicLink", alternate = ["d"]) val publicLink: String,
+    @SerializedName(value = "addedAtMillis", alternate = ["e"]) val addedAtMillis: Long,
+    @SerializedName(value = "lastOpenedAtMillis", alternate = ["f"]) var lastOpenedAtMillis: Long = 0L,
+    @SerializedName(value = "lastUpdatedAtMillis", alternate = ["g"]) var lastUpdatedAtMillis: Long = 0L,
+    @SerializedName(value = "isFavorite", alternate = ["h"]) var isFavorite: Boolean = false,
+    @SerializedName(value = "status", alternate = ["i"]) var status: DownloadStatus = DownloadStatus.QUEUED,
 )
 
 /**
