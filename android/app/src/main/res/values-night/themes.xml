@@ -166,15 +166,13 @@
 
     <!-- Compact dark recording-quality popup: black/white only, no brand purple/grey. -->
     <style name="Widget.VPortal.PopupMenu.RecordingQuality" parent="Widget.AppCompat.PopupMenu">
-        <item name="popupBackground">@drawable/ar_quality_popup_background</item>
-        <item name="itemTextColor">@android:color/white</item>
-        <item name="itemIconTint">@android:color/white</item>
+        <item name="android:popupBackground">@drawable/ar_quality_popup_background</item>
     </style>
 
     <style name="Theme.VPortal.RecordingQualityMenu" parent="Theme.VPortal.NoActionBar">
         <item name="popupMenuStyle">@style/Widget.VPortal.PopupMenu.RecordingQuality</item>
         <item name="android:popupMenuStyle">@style/Widget.VPortal.PopupMenu.RecordingQuality</item>
-        <item name="android:dropdownItemMinHeight">48dp</item>
+        <item name="android:textColorPrimary">@android:color/white</item>
         <item name="colorControlHighlight">#33FFFFFF</item>
     </style>
 </resources>
