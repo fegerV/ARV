@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="saved_save">Сохранить</string>
+    <string name="record_quality_unavailable">Запись недоступна</string>
     <!-- App Name & Description -->
     <string name="app_name">V-Portal</string>
     <string name="app_tagline">Ожившие изображения в дополненной реальности</string>

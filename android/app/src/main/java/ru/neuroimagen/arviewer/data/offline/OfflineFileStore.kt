@@ -21,13 +21,23 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
     fun packageDir(uniqueId: String): File = File(root, keyFor(uniqueId)).apply { mkdirs() }
 
     fun markerFile(uniqueId: String, revision: String?): File =
-        File(packageDir(uniqueId), "marker_${safeRevision(revision)}.bin")
+        File(mediaDir(uniqueId, readManifest(uniqueId)?.takeIf { it.markerRevision == revision }?.localGeneration), "marker_${safeRevision(revision)}.bin")
 
     fun previewFile(uniqueId: String, revision: String?): File =
         File(packageDir(uniqueId), "preview_${safeRevision(revision)}.webp")
 
     fun videoFile(uniqueId: String, revision: String?): File =
-        File(packageDir(uniqueId), "video_${safeRevision(revision)}.mp4")
+        File(mediaDir(uniqueId, readManifest(uniqueId)?.takeIf { it.video.videoRevision == revision }?.localGeneration), "video_${safeRevision(revision)}.mp4")
+
+    fun mediaDir(uniqueId: String, generation: String?): File =
+        if (generation == null) packageDir(uniqueId)
+        else File(packageDir(uniqueId), "generation_${safeRevision(generation)}").apply { mkdirs() }
+
+    fun markerForManifest(uniqueId: String, manifest: ViewerManifest): File =
+        File(mediaDir(uniqueId, manifest.localGeneration), "marker_${safeRevision(manifest.markerRevision)}.bin")
+
+    fun videoForManifest(uniqueId: String, manifest: ViewerManifest): File =
+        File(mediaDir(uniqueId, manifest.localGeneration), "video_${safeRevision(manifest.video.videoRevision)}.mp4")
 
     fun partFile(target: File): File = File(target.parentFile, "${target.name}.part")
 
@@ -50,7 +60,10 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
     fun writeTextAtomic(target: File, text: String): Boolean {
         val part = partFile(target)
         return try {
-            part.writeText(text)
+            java.io.FileOutputStream(part).use { output ->
+                output.write(text.toByteArray(Charsets.UTF_8))
+                output.fd.sync()
+            }
             commit(part, target)
         } catch (_: IOException) {
             part.delete()
@@ -77,7 +90,7 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
         packageDir(uniqueId).listFiles()?.forEach { file ->
             if (file.isDirectory) {
                 file.deleteRecursively()
-            } else if (!file.name.startsWith("preview_") && file.name != "manifest.json") {
+            } else if (!file.name.startsWith("preview_") && file.name != "manifest.json" && file.name != "revoked") {
                 file.delete()
             }
         }
@@ -148,7 +161,7 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
             }
 
         fun matches(file: File, expectedSize: Long?, expectedChecksum: String?): Boolean {
-            if (!file.exists()) return false
+            if (!file.isFile || !file.canRead() || file.length() <= 0) return false
             if (expectedSize != null && expectedSize > 0 && file.length() != expectedSize) return false
             return expectedChecksum.isNullOrBlank() ||
                 sha256(file).equals(expectedChecksum, ignoreCase = true)

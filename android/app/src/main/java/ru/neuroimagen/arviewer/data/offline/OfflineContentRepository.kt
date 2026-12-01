@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import java.io.File
 
@@ -40,9 +42,9 @@ class OfflineContentRepositoryImpl(
     private val refreshManifest: suspend (String) -> ViewerManifest?,
 ) : OfflineContentRepository {
 
-    private val locks = mutableMapOf<String, Mutex>()
-    private val progress = mutableMapOf<String, MutableStateFlow<DownloadProgress>>()
-    private val cancelled = mutableSetOf<String>()
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private val progress = java.util.concurrent.ConcurrentHashMap<String, MutableStateFlow<DownloadProgress>>()
+    private val cancelled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     override fun progress(uniqueId: String): StateFlow<DownloadProgress> =
         progress.getOrPut(uniqueId) { MutableStateFlow(DownloadProgress()) }
@@ -60,15 +62,8 @@ class OfflineContentRepositoryImpl(
     override suspend fun readyPackage(uniqueId: String): OfflinePackageVerifier.Verified? = verifier.verifiedPackage(uniqueId)
 
     override suspend fun readyVideoFile(uniqueId: String, revision: String?): File? {
-        val effective = revision ?: verifier.readManifest(uniqueId)?.video?.videoRevision
-        val file = files.videoFile(uniqueId, effective)
-        val manifest = verifier.readManifest(uniqueId)
-        val valid = if (manifest?.video?.videoRevision == effective) {
-            files.matches(file, manifest.video.videoSizeBytes, manifest.video.videoChecksum)
-        } else {
-            file.exists()
-        }
-        return file.takeIf { valid }
+        val verified = readyPackage(uniqueId) ?: return null
+        return verified.video.takeIf { revision == null || revision == verified.manifest.video.videoRevision }
     }
 
     override suspend fun ensureReady(
@@ -82,6 +77,10 @@ class OfflineContentRepositoryImpl(
             emit(uniqueId, DownloadStatus.DOWNLOADING, DownloadStage.CHECKING)
 
             val old = verifier.verifiedPackage(uniqueId)
+            if (verifier.isExpiredOrDeactivated(manifest)) {
+                emit(uniqueId, DownloadStatus.FAILED, DownloadStage.CHECKING, error = "expired")
+                return@withLock EnsureResult.Failed(DownloadStage.CHECKING, "expired")
+            }
             val sameRevision = old != null &&
                 old.manifest.markerRevision == manifest.markerRevision &&
                 old.manifest.video.videoRevision == manifest.video.videoRevision
@@ -90,22 +89,22 @@ class OfflineContentRepositoryImpl(
                 // Legacy records may have a marker but no thumbnail yet.
                 previews.ensure(uniqueId, manifest.markerRevision, pruneStale = false)
                 emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
-                return@withLock EnsureResult.Ready(old, fromCache = true)
+                return@withLock EnsureResult.Ready(old!!, fromCache = true)
             }
 
-            if (verifier.isExpiredOrDeactivated(manifest)) {
-                emit(uniqueId, DownloadStatus.FAILED, DownloadStage.CHECKING, error = "expired")
-                return@withLock EnsureResult.Failed(DownloadStage.CHECKING, "expired", offlineAvailable = old != null)
-            }
-
-            // New revisions are written to staging next to the published files.
-            val markerTarget = if (force) files.stagingMarkerFile(uniqueId, manifest.markerRevision)
-            else files.markerFile(uniqueId, manifest.markerRevision)
-            val videoTarget = if (force) files.stagingVideoFile(uniqueId, manifest.video.videoRevision)
-            else files.videoFile(uniqueId, manifest.video.videoRevision)
+            // Both files are immutable until one atomic manifest switch publishes them.
+            // Even a replacement with the same server revision cannot overwrite old media.
+            var candidate = manifest.copy(localGeneration = java.util.UUID.randomUUID().toString())
+            val markerTarget = files.markerForManifest(uniqueId, candidate)
+            val videoTarget = files.videoForManifest(uniqueId, candidate)
+            progress.getValue(uniqueId).value = DownloadProgress(
+                status = DownloadStatus.DOWNLOADING,
+                markerTotal = manifest.markerSizeBytes?.takeIf { it > 0 },
+                videoTotal = manifest.video.videoSizeBytes?.takeIf { it > 0 },
+            )
 
             emit(uniqueId, DownloadStatus.DOWNLOADING, DownloadStage.MARKER)
-            if (!files.matches(markerTarget, manifest.markerSizeBytes, manifest.markerChecksum)) {
+            if (!OfflineFileStore.matches(markerTarget, manifest.markerSizeBytes, manifest.markerChecksum)) {
                 val ok = downloader.download(
                     initialUrl = manifest.markerImageUrl,
                     target = markerTarget,
@@ -117,12 +116,14 @@ class OfflineContentRepositoryImpl(
                 )
                 if (!ok) return@withLock failOrFallback(uniqueId, DownloadStage.MARKER, "marker", old)
             }
+            updateBytes(uniqueId, DownloadStage.MARKER, markerTarget.length(), markerTarget.length())
+            currentCoroutineContext().ensureActive()
             if (uniqueId in cancelled) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.MARKER, "cancelled", old)
             }
 
             emit(uniqueId, DownloadStatus.DOWNLOADING, DownloadStage.VIDEO)
-            if (!files.matches(videoTarget, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) {
+            if (!OfflineFileStore.matches(videoTarget, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) {
                 val ok = downloader.download(
                     initialUrl = manifest.video.videoUrl,
                     target = videoTarget,
@@ -134,31 +135,36 @@ class OfflineContentRepositoryImpl(
                 )
                 if (!ok) return@withLock failOrFallback(uniqueId, DownloadStage.VIDEO, "video", old)
             }
+            updateBytes(uniqueId, DownloadStage.VIDEO, videoTarget.length(), videoTarget.length())
+            currentCoroutineContext().ensureActive()
             if (uniqueId in cancelled) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.VIDEO, "cancelled", old)
             }
 
             emit(uniqueId, DownloadStatus.DOWNLOADING, DownloadStage.VERIFYING)
-            val marker = files.markerFile(uniqueId, manifest.markerRevision)
-            val video = files.videoFile(uniqueId, manifest.video.videoRevision)
-            if (force) {
-                if (!files.commit(markerTarget, marker) || !files.commit(videoTarget, video)) {
-                    return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "publish", old)
-                }
+            val marker = markerTarget
+            val video = videoTarget
+            if (!OfflineFileStore.matches(marker, manifest.markerSizeBytes, manifest.markerChecksum) ||
+                !OfflineFileStore.matches(video, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) {
+                return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "integrity", old)
             }
-            val verified = verifier.verifiedPackage(uniqueId, manifest)
+            candidate = candidate.copy(
+                markerSizeBytes = marker.length(), markerChecksum = OfflineFileStore.sha256(marker),
+                video = candidate.video.copy(videoSizeBytes = video.length(), videoChecksum = OfflineFileStore.sha256(video)),
+            )
+            val verified = verifier.verifiedPackage(uniqueId, candidate)
                 ?: return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "integrity", old)
             if (uniqueId in cancelled) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "cancelled", old)
             }
-            if (!verifier.publishManifest(uniqueId, manifest)) {
+            if (!verifier.publishManifest(uniqueId, candidate)) {
                 return@withLock failOrFallback(uniqueId, DownloadStage.VERIFYING, "manifest", old)
             }
             // Only now, after the new marker is committed and verified, refresh the thumbnail.
-            previews.ensure(uniqueId, manifest.markerRevision, pruneStale = true)
+            previews.ensure(uniqueId, candidate.markerRevision, pruneStale = true)
             verifier.deleteObsolete(
                 uniqueId,
-                keep = setOf(marker.name, video.name, files.manifestFile(uniqueId).name),
+                keep = setOf(files.manifestFile(uniqueId).name),
             )
 
             emit(uniqueId, DownloadStatus.READY, DownloadStage.READY)
@@ -193,9 +199,9 @@ class OfflineContentRepositoryImpl(
         val flow = progress.getOrPut(uniqueId) { MutableStateFlow(DownloadProgress()) }
         val current = flow.value
         flow.value = if (stage == DownloadStage.MARKER) {
-            current.copy(status = DownloadStatus.DOWNLOADING, stage = stage, markerReceived = received, markerTotal = total)
+            current.copy(status = DownloadStatus.DOWNLOADING, stage = stage, markerReceived = received, markerTotal = current.markerTotal ?: total)
         } else {
-            current.copy(status = DownloadStatus.DOWNLOADING, stage = stage, videoReceived = received, videoTotal = total)
+            current.copy(status = DownloadStatus.DOWNLOADING, stage = stage, videoReceived = received, videoTotal = current.videoTotal ?: total)
         }
     }
 }

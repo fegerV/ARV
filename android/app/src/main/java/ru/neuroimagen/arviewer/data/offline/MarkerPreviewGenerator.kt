@@ -23,7 +23,12 @@ interface MarkerPreviews {
  * marker never becomes a full-size bitmap in memory. Publishing is atomic via
  * [OfflineFileStore.commit].
  */
-class MarkerPreviewGenerator(private val files: OfflineFileStore) : MarkerPreviews {
+class MarkerPreviewGenerator(
+    private val files: OfflineFileStore,
+    private val downloader: FileDownloader,
+    private val manifests: ru.neuroimagen.arviewer.data.repository.ManifestLoader,
+) : MarkerPreviews {
+    private val lock = kotlinx.coroutines.sync.Mutex()
 
     /** Returns the preview for this marker revision, generating it if absent. */
     override suspend fun ensure(
@@ -40,8 +45,28 @@ class MarkerPreviewGenerator(private val files: OfflineFileStore) : MarkerPrevie
 
     /** Backfills 1.1.0 records that have a marker but no thumbnail yet. */
     override suspend fun backfill(uniqueId: String): File? = withContext(Dispatchers.IO) {
-        val marker = newestMarker(uniqueId) ?: return@withContext null
-        generate(uniqueId, marker, files.previewFile(uniqueId, null), pruneStale = false)
+        lock.lock()
+        try {
+            files.packageDir(uniqueId).listFiles()?.firstOrNull {
+                it.name.startsWith("preview_") && it.extension == "webp" && it.length() > 0
+            }?.let { return@withContext it }
+            val stored = files.readManifest(uniqueId)
+            val local = stored?.let { files.markerForManifest(uniqueId, it) }?.takeIf { it.isFile }
+                ?: newestMarker(uniqueId)
+            if (local != null) return@withContext generate(uniqueId, local, files.previewFile(uniqueId, stored?.markerRevision), false)
+            val manifest = stored ?: manifests.loadManifest(uniqueId, false).getOrNull() ?: return@withContext null
+            val source = File(files.packageDir(uniqueId), "preview_source.bin")
+            try {
+                if (!downloader.download(manifest.markerImageUrl, source, manifest.markerSizeBytes,
+                        manifest.markerChecksum, maxAttempts = 1)) return@withContext null
+                generate(uniqueId, source, files.previewFile(uniqueId, manifest.markerRevision), false)
+            } finally {
+                source.delete()
+                files.partFile(source).delete()
+            }
+        } finally {
+            lock.unlock()
+        }
     }
 
     private fun generate(
@@ -50,7 +75,7 @@ class MarkerPreviewGenerator(private val files: OfflineFileStore) : MarkerPrevie
         preview: File,
         pruneStale: Boolean,
     ): File? {
-        if (preview.exists() && preview.length() > 0) return preview
+        if (!pruneStale && preview.exists() && preview.length() > 0) return preview
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(marker.absolutePath, bounds)
@@ -108,15 +133,19 @@ class MarkerPreviewGenerator(private val files: OfflineFileStore) : MarkerPrevie
     }
 
     private fun rotate(source: Bitmap, orientation: Int): Bitmap {
-        val degrees = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(270f); matrix.postScale(-1f, 1f) }
             else -> return source
         }
-        val matrix = Matrix().apply { postRotate(degrees) }
         val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-        source.recycle()
+        if (rotated !== source) source.recycle()
         return rotated
     }
 

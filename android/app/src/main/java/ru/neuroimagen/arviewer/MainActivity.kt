@@ -31,6 +31,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import com.google.gson.Gson
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
@@ -77,6 +78,12 @@ class MainActivity : AppCompatActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var handledNavEventId: Long = -1L
+    private var imageScanJob: Job? = null
+
+    private fun cancelPreparation() {
+        imageScanJob?.cancel()
+        viewModel.cancelPreparation()
+    }
 
     // ── Permission request at startup ────────────────────────────────
 
@@ -119,6 +126,14 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         applySystemInsets()
+        handledNavEventId = savedInstanceState?.getLong(KEY_NAV_EVENT_ID, -1L) ?: -1L
+        binding.buttonCancelPrepare.setOnClickListener { cancelPreparation() }
+        binding.buttonErrorBack.setOnClickListener { returnFromPreparation() }
+        binding.buttonErrorHome.setOnClickListener { cancelPreparation() }
+        binding.buttonErrorMyCodes.setOnClickListener {
+            cancelPreparation()
+            startActivity(Intent(this, SavedCodesActivity::class.java))
+        }
 
         binding.buttonScanQr.setOnClickListener { openQrScanner() }
         binding.buttonTryDemo.setOnClickListener { openDemoMode() }
@@ -135,12 +150,10 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when (val state = viewModel.uiState.value) {
                     is MainViewModel.UiState.Preparing -> {
-                        viewModel.cancelPreparation()
-                        showMainPanel()
+                        returnFromPreparation()
                     }
                     is MainViewModel.UiState.Error, is MainViewModel.UiState.Downloaded -> {
-                        viewModel.cancelPreparation()
-                        finish()
+                        returnFromPreparation()
                     }
                     else -> finish()
                 }
@@ -154,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         observeUiState()
         requestRequiredPermissions()
         scheduleDeviceDiagnostics()
-        handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     /**
@@ -162,14 +175,16 @@ class MainActivity : AppCompatActivity() {
      * gesture/navigation bars on modern devices (e.g., Samsung One UI).
      */
     private fun applySystemInsets() {
-        val footerBaseBottomPadding = binding.footerLinksRow.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.footerLinksRow) { view, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        val base = binding.root.paddingTop
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(
-                view.paddingLeft,
-                view.paddingTop,
-                view.paddingRight,
-                footerBaseBottomPadding + systemBars.bottom,
+                systemBars.left,
+                base + systemBars.top,
+                systemBars.right,
+                maxOf(systemBars.bottom, ime.bottom),
             )
             insets
         }
@@ -243,8 +258,9 @@ class MainActivity : AppCompatActivity() {
      * Decode a QR code from a picked gallery image using ML Kit.
      */
     private fun decodeQrFromImage(imageUri: Uri) {
+        cancelPreparation()
         viewModel.setLoading()
-        lifecycleScope.launch {
+        imageScanJob = lifecycleScope.launch {
             val uniqueId = withContext(Dispatchers.IO) {
                 scanBarcodeFromImage(imageUri)
             }
@@ -310,6 +326,7 @@ class MainActivity : AppCompatActivity() {
         val data: Uri = intent?.data ?: return
         val uniqueId = UniqueIdParser.parseFromUri(data) ?: return
         if (uniqueId.isNotBlank()) {
+            intent.data = null
             submitResolvedUniqueId(uniqueId)
         }
     }
@@ -579,10 +596,14 @@ class MainActivity : AppCompatActivity() {
             showMainPanel()
         }
         binding.buttonErrorBack.setOnClickListener {
-            viewModel.cancelPreparation()
-            finish()
+            returnFromPreparation()
         }
-        binding.buttonCancelPrepare.setOnClickListener { viewModel.cancelPreparation() }
+        binding.buttonCancelPrepare.setOnClickListener { cancelPreparation() }
+    }
+
+    private fun returnFromPreparation() {
+        cancelPreparation()
+        if (!isTaskRoot) finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

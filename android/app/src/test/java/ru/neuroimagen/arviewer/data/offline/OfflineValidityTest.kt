@@ -41,8 +41,15 @@ class OfflineValidityTest {
     }
 
     @Test
-    fun `malformed timestamp does not strand a valid package`() {
-        assertTrue(validity.isUsable(manifest(status = "active", expires = "not-a-date")))
+    fun `malformed timestamp cannot grant an unlimited offline licence`() {
+        assertFalse(validity.isUsable(manifest(status = "active", expires = "not-a-date")))
+    }
+
+    @Test
+    fun `timezone offset and fractional seconds determine the actual deadline`() {
+        val check = OfflineValidity { 1_700_000_000_000L } // 2023-11-14T22:13:20Z
+        assertFalse(check.isUsable(manifest("active", "2023-11-15T00:13:19.999999+02:00")))
+        assertTrue(check.isUsable(manifest("active", "2023-11-15T00:13:20.001+02:00")))
     }
 
     private fun manifest(

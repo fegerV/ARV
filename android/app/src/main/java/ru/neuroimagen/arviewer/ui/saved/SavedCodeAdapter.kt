@@ -28,6 +28,7 @@ class SavedCodeAdapter(
     interface Actions {
         fun onPrimaryAction(code: SavedCode)
         fun onMore(code: SavedCode)
+        fun onPreview(code: SavedCode)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CodeViewHolder {
@@ -52,9 +53,7 @@ class SavedCodeAdapter(
             binding.textSavedTitle.text = code.displayName
                 .takeIf { it.isNotBlank() }
                 ?: context.getString(R.string.saved_title_fallback)
-            binding.textSavedSubtitle.text = code.orderNumber
-                ?.let { context.getString(R.string.saved_subtitle_order, it) }
-                ?: context.getString(R.string.saved_info_no_order)
+            binding.textSavedSubtitle.visibility = View.GONE
 
             binding.textSavedStatus.text = context.getString(
                 when (code.status) {
@@ -80,6 +79,7 @@ class SavedCodeAdapter(
                 if (isReady) R.string.saved_open else R.string.saved_download
             )
             binding.buttonSavedPrimary.setOnClickListener { actions.onPrimaryAction(code) }
+            binding.imageSavedPreview.setOnClickListener { actions.onPreview(code) }
             binding.buttonSavedMore.setOnClickListener { actions.onMore(code) }
         }
     }

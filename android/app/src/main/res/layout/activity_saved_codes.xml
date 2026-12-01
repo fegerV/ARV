@@ -29,6 +29,7 @@
         android:importantForAutofill="no"
         android:inputType="text"
         android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
         android:paddingHorizontal="16dp"
         android:textColor="@color/ar_text_primary"
         android:textColorHint="@color/ar_text_secondary" />
@@ -50,10 +51,11 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
             android:text="@string/saved_filter_all"
             android:textAllCaps="false"
             android:textColor="@color/ar_text_primary"
-            app:backgroundTint="@null"
+            app:backgroundTint="@color/saved_filter_background"
             app:strokeColor="@color/primary_dark"
             app:strokeWidth="1dp" />
 
@@ -64,10 +66,11 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
             android:text="@string/saved_filter_offline"
             android:textAllCaps="false"
             android:textColor="@color/ar_text_primary"
-            app:backgroundTint="@null"
+            app:backgroundTint="@color/saved_filter_background"
             app:strokeColor="@color/primary_dark"
             app:strokeWidth="1dp" />
 
@@ -78,10 +81,11 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
             android:text="@string/saved_filter_favorites"
             android:textAllCaps="false"
             android:textColor="@color/ar_text_primary"
-            app:backgroundTint="@null"
+            app:backgroundTint="@color/saved_filter_background"
             app:strokeColor="@color/primary_dark"
             app:strokeWidth="1dp" />
     </com.google.android.material.button.MaterialButtonToggleGroup>
@@ -121,6 +125,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
                 android:text="@string/saved_empty_scan"
                 android:textAllCaps="false"
                 android:textColor="@color/ar_background"

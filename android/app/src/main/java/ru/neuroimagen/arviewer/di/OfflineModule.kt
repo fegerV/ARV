@@ -46,8 +46,8 @@ object OfflineModule {
 
     @Provides
     @Singleton
-    fun provideMarkerPreviewGenerator(files: OfflineFileStore): MarkerPreviews =
-        MarkerPreviewGenerator(files)
+    fun provideMarkerPreviewGenerator(files: OfflineFileStore, downloader: FileDownloader, manifests: ManifestLoader): MarkerPreviews =
+        MarkerPreviewGenerator(files, downloader, manifests)
 
     @Provides
     @Singleton

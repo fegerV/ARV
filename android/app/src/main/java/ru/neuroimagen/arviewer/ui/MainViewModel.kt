@@ -6,6 +6,8 @@ import com.google.gson.Gson
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -93,6 +95,10 @@ class MainViewModel @Inject constructor(
         downloadOnly: Boolean = false,
         forceDownload: Boolean = false,
     ) {
+        lastAttemptedUniqueId?.let { offline.cancel(it) }
+        activeJob?.cancel()
+        progressJob?.cancel()
+        val gen = ++generation
         val id = uniqueId.trim()
         if (id.isBlank()) {
             _uiState.value = UiState.Error(
@@ -111,28 +117,32 @@ class MainViewModel @Inject constructor(
         lastDownloadOnly = downloadOnly
         lastForceDownload = forceDownload
 
-        val gen = ++generation
         activeJob?.cancel()
         progressJob?.cancel()
         offline.reset(id)
-        _uiState.value = UiState.Preparing(id, DownloadStage.CHECKING, DownloadProgress())
+        _uiState.value = UiState.Preparing(id, DownloadStage.MANIFEST, DownloadProgress(stage = DownloadStage.MANIFEST))
 
         activeJob = viewModelScope.launch {
-            progressJob = launch {
+            val collector = launch {
                 offline.progress(id).collect { progress ->
-                    if (gen == generation && isActive) {
+                    if (gen == generation && isActive && progress.status != DownloadStatus.QUEUED) {
                         _uiState.value = UiState.Preparing(id, progress.stage, progress)
                     }
                 }
             }
+            progressJob = collector
             try {
                 var serverError: ViewerError? = null
                 val manifest = withContext(ioDispatcher) {
-                    if (preferOffline) {
-                        verifier.readManifest(id)
+                    val local = if (!forceRefresh && !forceDownload) offline.readyPackage(id) else null
+                    if (preferOffline || local != null) {
+                        local?.manifest ?: offline.readyPackage(id)?.manifest
                     } else {
                         val result = repository.loadManifest(id, forceRefresh)
                         serverError = result.exceptionOrNull() as? ViewerError
+                        result.getOrNull()?.takeUnless { verifier.isExpiredOrDeactivated(it) }?.let {
+                            verifier.allowAfterServerConfirmation(id)
+                        }
                         result.getOrNull()
                     }
                 }
@@ -145,6 +155,7 @@ class MainViewModel @Inject constructor(
                         if (reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED ||
                             reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE
                         ) {
+                            withContext(ioDispatcher) { verifier.revoke(id) }
                             savedCodes.setStatus(id, ru.neuroimagen.arviewer.data.offline.DownloadStatus.EXPIRED)
                             fail(gen, serverError!!, retryable = false, offlineAvailable = false)
                             return@launch
@@ -165,6 +176,7 @@ class MainViewModel @Inject constructor(
                 }
 
                 if (verifier.isExpiredOrDeactivated(manifest)) {
+                    withContext(ioDispatcher) { verifier.revoke(id) }
                     // Server-confirmed restriction must never be bypassed by cache.
                     fail(gen, ViewerError.Unavailable(
                         ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED,
@@ -173,17 +185,23 @@ class MainViewModel @Inject constructor(
                 }
 
                 proceed(id, manifest, gen, fallbackUsed = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val available = withContext(ioDispatcher) { offline.readyPackage(id) != null }
+                fail(gen, ViewerError.Network("preparation"), retryable = true, offlineAvailable = available)
             } finally {
-                progressJob?.cancel()
+                collector.cancel()
             }
         }
     }
 
     private suspend fun proceed(id: String, manifest: ru.neuroimagen.arviewer.data.model.ViewerManifest, gen: Int, fallbackUsed: Boolean) {
         val result = withContext(ioDispatcher) {
-            offline.ensureReady(manifest, id, force = lastForceDownload && !lastPreferOffline)
+            offline.ensureReady(manifest, id, force = lastForceDownload && !lastPreferOffline && !fallbackUsed)
         }
         if (gen != generation || activeJob?.isActive != true) return
+        progressJob?.cancel()
 
         when (result) {
             is EnsureResult.Ready -> {
@@ -256,6 +274,8 @@ class MainViewModel @Inject constructor(
     }
 
     fun resetToInput() {
+        lastAttemptedUniqueId?.let { offline.cancel(it) }
+        lastAttemptedUniqueId = null
         generation++
         activeJob?.cancel()
         progressJob?.cancel()
@@ -265,7 +285,8 @@ class MainViewModel @Inject constructor(
     fun retry() {
         val id = lastAttemptedUniqueId
         if (id.isNullOrBlank()) resetToInput()
-        else prepare(id, forceRefresh = false, preferOffline = false, downloadOnly = lastDownloadOnly)
+        else prepare(id, forceRefresh = lastForceRefresh, preferOffline = lastPreferOffline,
+            downloadOnly = lastDownloadOnly, forceDownload = lastForceDownload)
     }
 
     fun useOffline() {
@@ -283,7 +304,7 @@ class MainViewModel @Inject constructor(
     }
 
     fun onNavigated(eventId: Long) {
-        //Activity compares the token; resetting state here is safe for stale ids too.
+        if ((_uiState.value as? UiState.NavigateToAr)?.eventId != eventId) return
         progressJob?.cancel()
         _uiState.value = UiState.Input
     }

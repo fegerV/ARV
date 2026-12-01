@@ -17,7 +17,11 @@ class SavedCodeStore(
     fun all(): List<SavedCode> = synchronized(lock) {
         if (!file.exists()) return emptyList()
         try {
-            gson.fromJson<MutableList<SavedCode>>(file.readText(), type)?.toList().orEmpty()
+            gson.fromJson<MutableList<SavedCode>>(file.readText(), type)?.map { code ->
+                // 1.1.0 generated titles from order numbers. Keep real user names.
+                if (code.displayName == code.orderNumber || code.displayName == code.uniqueId || code.displayName == "AR-код")
+                    code.copy(displayName = "") else code
+            }.orEmpty()
         } catch (_: Exception) {
             emptyList() // never break startup on a damaged index
         }
@@ -68,7 +72,6 @@ class SavedCodeStore(
     private fun write(items: MutableList<SavedCode>) {
         val temp = File(file.parentFile, "${file.name}.part")
         temp.writeText(gson.toJson(items))
-        if (file.exists() && !file.delete()) return
-        temp.renameTo(file)
+        check(OfflineFileStore(file.parentFile!!).commit(temp, file)) { "Cannot save code index" }
     }
 }

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- V-Portal Modern Theme (Material Design 3) -->
-    <style name="Theme.VPortal" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.VPortal" parent="Theme.Material3.Dark.NoActionBar">
         <!-- Primary brand color -->
         <item name="colorPrimary">@color/primary</item>
         <item name="colorPrimaryVariant">@color/primary_variant</item>
@@ -22,7 +22,7 @@
         <!-- Status & Navigation bars -->
         <item name="android:statusBarColor">@color/surface</item>
         <item name="android:navigationBarColor">@color/surface</item>
-        <item name="android:windowLightStatusBar" tools:targetApi="m">true</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
         
         <!-- Status bar icons should be dark on light background -->
         
@@ -55,11 +55,11 @@
         <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="windowSplashScreenAnimationDuration">1000</item>
-        <item name="postSplashScreenTheme">@style/Theme.VPortal</item>
+        <item name="postSplashScreenTheme">@style/Theme.VPortal.SavedCodes</item>
     </style>
     
     <!-- QR Scanner Full Screen Theme -->
-    <style name="Theme.VPortal.NoActionBar" parent="Theme.Material3.Light.NoActionBar">
+    <style name="Theme.VPortal.NoActionBar" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@color/ar_background</item>
         <item name="android:windowTranslucentStatus">true</item>

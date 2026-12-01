@@ -944,13 +944,19 @@ class VPortalActivity : AppCompatActivity() {
     private fun initRecordingQuality() {
         val maxSupportedFps = detectMaxBackCameraFps()
         availableRecordingConfigs = buildSupportedConfigs(maxSupportedFps)
+        if (availableRecordingConfigs.isEmpty()) {
+            recordButton?.isEnabled = false
+            recordQualityButton?.setText(R.string.record_quality_unavailable)
+            recordQualityButton?.isEnabled = false
+            return
+        }
         val preferredDefault = if (maxSupportedFps >= 60) ArRecorder.PRESET_FHD_60 else ArRecorder.PRESET_FHD_30
         val stored = getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE).getString(
             PREF_RECORDING_QUALITY,
             preferredDefault.key
         )
         selectedRecordingConfig = availableRecordingConfigs.firstOrNull { it.key == stored }
-            ?: preferredDefault
+            ?: availableRecordingConfigs.last()
         if (selectedRecordingConfig.key != stored) {
             // A stored 60 FPS choice on a 30 FPS device must not be restored again.
             getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE)
@@ -977,7 +983,23 @@ class VPortalActivity : AppCompatActivity() {
         if (maxFps >= 60) {
             configs.add(ArRecorder.PRESET_FHD_60)
         }
-        return configs
+        val metrics = resources.displayMetrics
+        return configs.filter { config ->
+            val scale = minOf(1f, config.maxLongEdge.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels))
+            val width = ((metrics.widthPixels * scale).toInt() / 2) * 2
+            val height = ((metrics.heightPixels * scale).toInt() / 2) * 2
+            runCatching {
+                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                    codec.isEncoder && codec.supportedTypes.any { it.equals("video/avc", true) } &&
+                        runCatching {
+                            val capabilities = codec.getCapabilitiesForType("video/avc")
+                            capabilities.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
+                                capabilities.videoCapabilities.areSizeAndRateSupported(width, height, config.frameRate.toDouble()) &&
+                                capabilities.videoCapabilities.bitrateRange.contains(config.videoBitRate)
+                        }.getOrDefault(false)
+                }
+            }.getOrDefault(false)
+        }
     }
 
     private fun detectMaxBackCameraFps(): Int {

@@ -1,6 +1,6 @@
 name: Android build (manual / release)
 
-# Manually triggerable build for V-Portal 1.1.0.
+# Manually triggerable build for V-Portal 1.1.1.
 # Always: unit tests, lint, debug APK.
 # With signing secrets: signed release APK and signed release AAB, both verified.
 on:
@@ -86,6 +86,35 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator gallery acceptance and screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            cd android
+            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
+            adb pull /sdcard/Android/data/ru.neuroimagen.arviewer/files/acceptance ../artifacts/android-acceptance
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vportal-1.1.1-emulator-acceptance
+          path: |
+            artifacts/android-acceptance
+            android/app/build/reports/androidTests
+            android/app/build/outputs/androidTest-results
+          if-no-files-found: warn
+
       - name: Prepare signing
         if: inputs.build_type != 'apk'
         env:
@@ -148,7 +177,7 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: vportal-1.1.0-debug-apk
+          name: vportal-1.1.1-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 90
@@ -157,7 +186,7 @@ jobs:
         if: inputs.build_type != 'apk'
         uses: actions/upload-artifact@v4
         with:
-          name: vportal-1.1.0-release-apk
+          name: vportal-1.1.1-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 90
@@ -166,7 +195,7 @@ jobs:
         if: inputs.build_type == 'aab' || inputs.build_type == 'both'
         uses: actions/upload-artifact@v4
         with:
-          name: vportal-1.1.0-release-aab
+          name: vportal-1.1.1-release-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 90

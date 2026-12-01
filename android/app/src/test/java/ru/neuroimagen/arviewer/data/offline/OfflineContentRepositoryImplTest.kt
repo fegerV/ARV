@@ -3,6 +3,7 @@ package ru.neuroimagen.arviewer.data.offline
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -78,7 +79,7 @@ class OfflineContentRepositoryImplTest {
             true
         }
         val observed = mutableListOf<DownloadProgress>()
-        val collector = launch { repo.progress("id").collect { observed += it } }
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.progress("id").collect { observed += it } }
 
         val result = repo.ensureReady(manifest, "id")
         collector.cancel()
@@ -115,6 +116,65 @@ class OfflineContentRepositoryImplTest {
         assertEquals(oldMarker.asList(), setup.files.markerFile("id", "old").readBytes().asList())
         assertEquals(oldVideo.asList(), setup.files.videoFile("id", "old").readBytes().asList())
         assertEquals("old", setup.files.readManifest("id")?.markerRevision)
+    }
+
+    @Test
+    fun `invalid replacement with identical revisions leaves old files intact`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("same-revision"))
+        val oldVideo = "old-video".toByteArray()
+        setup.publish("r1", setup.markerBytes, oldVideo)
+        val manifest = setup.manifest("r1", setup.markerBytes, "new-video".toByteArray())
+        val repo = setup.repository { target, _, _ ->
+            target.writeBytes(if (target.name.startsWith("marker_")) setup.markerBytes else byteArrayOf(0))
+            true // Repository must verify independently of the downloader.
+        }
+        val result = repo.ensureReady(manifest, "id", force = true) as EnsureResult.Ready
+        assertTrue(result.pkg.fallbackUsed)
+        assertEquals(oldVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+        assertEquals(null, setup.files.readManifest("id")?.localGeneration)
+    }
+
+    @Test
+    fun `same revision replacement switches both files only after verification`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("same-success"))
+        val oldVideo = "old-video".toByteArray()
+        setup.publish("r1", setup.markerBytes, oldVideo)
+        val newVideo = "new-video".toByteArray()
+        val manifest = setup.manifest("r1", setup.markerBytes, newVideo)
+        val repo = setup.repository { target, _, _ ->
+            assertEquals(oldVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+            target.writeBytes(if (target.name.startsWith("marker_")) setup.markerBytes else newVideo)
+            true
+        }
+        assertTrue(repo.ensureReady(manifest, "id", force = true) is EnsureResult.Ready)
+        assertNotNull(setup.files.readManifest("id")?.localGeneration)
+        assertEquals(newVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+        assertNotNull(OfflinePackageVerifier(setup.files).verifiedPackage("id"))
+    }
+
+    @Test
+    fun `known combined total is available while downloading marker`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("early-progress"))
+        val video = ByteArray(1000) { 1 }
+        lateinit var repo: OfflineContentRepositoryImpl
+        repo = setup.repository { target, onProgress, _ ->
+            val bytes = if (target.name.startsWith("marker_")) setup.markerBytes else video
+            onProgress(1, null)
+            assertEquals(setup.markerBytes.size.toLong() + video.size, repo.progress("id").value.totalBytes)
+            target.writeBytes(bytes)
+            true
+        }
+        repo.ensureReady(setup.manifest("r1", setup.markerBytes, video), "id")
+    }
+
+    @Test
+    fun `server restriction wins over existing identical revision`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("restricted"))
+        setup.publish("r1", setup.markerBytes, byteArrayOf(1))
+        val repo = setup.repository { _, _, _ -> error("Must not download") }
+        val result = repo.ensureReady(setup.manifest("r1", setup.markerBytes, byteArrayOf(1)).copy(status = "inactive"), "id")
+        assertTrue(result is EnsureResult.Failed)
+        assertFalse((result as EnsureResult.Failed).offlineAvailable)
     }
 
     private class Setup(root: File) {

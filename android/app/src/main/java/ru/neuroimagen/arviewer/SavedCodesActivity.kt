@@ -48,10 +48,12 @@ class SavedCodesActivity : AppCompatActivity() {
     @Inject lateinit var savedCodeStore: SavedCodeStore
     @Inject lateinit var offlineRepository: OfflineContentRepository
     @Inject lateinit var offlineFileStore: OfflineFileStore
+    @Inject lateinit var previews: ru.neuroimagen.arviewer.data.offline.MarkerPreviews
     @Inject lateinit var verifier: ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
 
     private var filter: Filter = Filter.ALL
     private var query = ""
+    private var refreshJob: kotlinx.coroutines.Job? = null
 
     private val qrScannerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -129,6 +131,7 @@ class SavedCodesActivity : AppCompatActivity() {
                 }
 
                 override fun onMore(code: SavedCode) = showActions(code)
+                override fun onPreview(code: SavedCode) = openAr(code)
             },
             previewFile = ::previewFile,
         )
@@ -143,7 +146,7 @@ class SavedCodesActivity : AppCompatActivity() {
 
     /** Two columns on phones, more on tablets; only very narrow screens use one. */
     private fun spanCount(): Int {
-        val dp = resources.configuration.screenWidthDp
+        val dp = (resources.configuration.screenWidthDp / resources.configuration.fontScale.coerceAtLeast(1f)).toInt()
         return when {
             dp < 320 -> 1
             dp < 600 -> 2
@@ -207,7 +210,6 @@ class SavedCodesActivity : AppCompatActivity() {
         startActivity(Intent(this, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, uniqueId)
             putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_AR)
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
     }
 
@@ -217,7 +219,6 @@ class SavedCodesActivity : AppCompatActivity() {
         startActivity(Intent(this, MainActivity::class.java).apply {
             putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, code.uniqueId)
             putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_AR)
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
     }
 
@@ -228,7 +229,6 @@ class SavedCodesActivity : AppCompatActivity() {
             putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_DOWNLOAD_ONLY)
             putExtra(MainActivity.EXTRA_PREPARE_FORCE_REFRESH, true)
             putExtra(MainActivity.EXTRA_PREPARE_FORCE_DOWNLOAD, force)
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         })
     }
 
@@ -238,23 +238,38 @@ class SavedCodesActivity : AppCompatActivity() {
      */
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch(Dispatchers.IO) {
+        refreshJob?.cancel()
+        refreshJob = lifecycleScope.launch(Dispatchers.IO) {
             savedCodeStore.all().forEach { code ->
                 val manifest = offlineFileStore.readManifest(code.uniqueId)
-                val expired = manifest != null && verifier.isExpiredOrDeactivated(manifest)
+                val expired = verifier.isRevoked(code.uniqueId) || (manifest != null && verifier.isExpiredOrDeactivated(manifest))
                 val verified = offlineRepository.readyPackage(code.uniqueId) != null
                 val next = when {
                     expired -> DownloadStatus.EXPIRED
                     verified -> DownloadStatus.READY
-                    code.status == DownloadStatus.QUEUED ||
-                        code.status == DownloadStatus.CANCELLED ||
-                        code.status == DownloadStatus.DOWNLOADING -> code.status
                     else -> DownloadStatus.QUEUED
                 }
                 if (next != code.status) savedCodeStore.setStatus(code.uniqueId, next)
+                try {
+                    previews.backfill(code.uniqueId)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retry missing previews next time the gallery is opened.
+                }
+                withContext(Dispatchers.Main) {
+                    refresh()
+                    val position = adapter.currentList.indexOfFirst { it.uniqueId == code.uniqueId }
+                    if (position >= 0) adapter.notifyItemChanged(position)
+                }
             }
             withContext(Dispatchers.Main) { refresh() }
         }
+    }
+
+    override fun onPause() {
+        refreshJob?.cancel()
+        super.onPause()
     }
 
     private fun showActions(code: SavedCode) {
@@ -311,7 +326,7 @@ class SavedCodesActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(R.string.saved_rename)
             .setView(input)
-            .setPositiveButton(R.string.close) { _, _ ->
+            .setPositiveButton(R.string.saved_save) { _, _ ->
                 savedCodeStore.rename(code.uniqueId, input.text.toString())
                 refresh()
             }

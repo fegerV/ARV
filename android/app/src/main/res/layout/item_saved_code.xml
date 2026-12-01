@@ -13,7 +13,7 @@
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:padding="12dp">
+        android:padding="8dp">
 
         <ImageView
             android:id="@+id/image_saved_preview"
@@ -30,9 +30,10 @@
 
         <TextView
             android:id="@+id/text_saved_status"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_margin="8dp"
+            android:layout_margin="4dp"
+            app:layout_constraintEnd_toEndOf="@id/image_saved_preview"
             android:background="@color/ar_background"
             android:paddingHorizontal="8dp"
             android:paddingVertical="4dp"
@@ -52,7 +53,7 @@
             android:padding="9dp"
             android:src="@drawable/ic_saved_star"
             android:visibility="gone"
-            app:layout_constraintEnd_toEndOf="@id/image_saved_preview"
+            app:layout_constraintStart_toStartOf="@id/image_saved_preview"
             app:layout_constraintTop_toTopOf="@id/image_saved_preview" />
 
         <TextView
@@ -90,11 +91,14 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:minHeight="48dp"
+            android:paddingHorizontal="4dp"
+            android:insetLeft="0dp"
+            android:insetRight="0dp"
             android:textAllCaps="false"
             android:textColor="@color/ar_background"
             app:backgroundTint="@color/primary_dark"
             app:cornerRadius="12dp"
-            app:layout_constraintEnd_toStartOf="@id/button_saved_more"
+            app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/text_saved_subtitle"
             app:layout_constraintHorizontal_chainStyle="spread"
@@ -105,13 +109,12 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:layout_marginTop="12dp"
             android:background="@drawable/ar_button_small_background"
             android:contentDescription="@string/saved_actions"
             android:padding="12dp"
             android:src="@drawable/ic_saved_more"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/text_saved_subtitle" />
+            app:layout_constraintTop_toTopOf="@id/image_saved_preview" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 </com.google.android.material.card.MaterialCardView>

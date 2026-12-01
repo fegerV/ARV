@@ -17,17 +17,27 @@ class OfflinePackageVerifier(
 
     fun readManifest(uniqueId: String): ViewerManifest? = files.readManifest(uniqueId)
 
+    fun revoke(uniqueId: String) {
+        files.writeTextAtomic(File(files.packageDir(uniqueId), "revoked"), "true")
+    }
+
+    fun allowAfterServerConfirmation(uniqueId: String) {
+        File(files.packageDir(uniqueId), "revoked").delete()
+    }
+
+    fun isRevoked(uniqueId: String): Boolean = File(files.packageDir(uniqueId), "revoked").exists()
+
     fun isExpiredOrDeactivated(manifest: ViewerManifest): Boolean = !validity.isUsable(manifest)
 
     fun verifiedPackage(
         uniqueId: String,
         manifest: ViewerManifest? = readManifest(uniqueId),
     ): Verified? {
-        if (manifest == null || isExpiredOrDeactivated(manifest)) return null
-        val marker = files.markerFile(uniqueId, manifest.markerRevision)
-        val video = files.videoFile(uniqueId, manifest.video.videoRevision)
-        if (!files.matches(marker, manifest.markerSizeBytes, manifest.markerChecksum)) return null
-        if (!files.matches(video, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) return null
+        if (File(files.packageDir(uniqueId), "revoked").exists() || manifest == null || isExpiredOrDeactivated(manifest)) return null
+        val marker = files.markerForManifest(uniqueId, manifest)
+        val video = files.videoForManifest(uniqueId, manifest)
+        if (!OfflineFileStore.matches(marker, manifest.markerSizeBytes, manifest.markerChecksum)) return null
+        if (!OfflineFileStore.matches(video, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) return null
         return Verified(manifest, marker, video)
     }
 
@@ -36,7 +46,10 @@ class OfflinePackageVerifier(
 
     fun deleteObsolete(uniqueId: String, keep: Set<String>) {
         files.packageDir(uniqueId).listFiles()?.forEach { file ->
-            if (!file.isDirectory && file.name !in keep && !file.name.startsWith("preview_")) file.delete()
+            if (!file.isDirectory && file.name !in keep && file.name != "revoked" && !file.name.startsWith("preview_")) file.delete()
+            val generation = files.readManifest(uniqueId)?.localGeneration
+            if (file.isDirectory && file.name.startsWith("generation_") &&
+                file != files.mediaDir(uniqueId, generation)) file.deleteRecursively()
         }
         files.clearStaging(uniqueId)
     }
