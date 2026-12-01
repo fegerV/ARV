@@ -55,7 +55,7 @@ object OfflineModule {
         files: OfflineFileStore,
         downloader: FileDownloader,
         verifier: OfflinePackageVerifier,
-        previews: MarkerPreviewGenerator,
+        previews: MarkerPreviews,
         manifestLoader: ManifestLoader,
     ): OfflineContentRepository = OfflineContentRepositoryImpl(
         files = files,

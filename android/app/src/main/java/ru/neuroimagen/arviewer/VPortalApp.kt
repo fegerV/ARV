@@ -6,7 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import ru.neuroimagen.arviewer.data.offline.MarkerPreviewGenerator
+import ru.neuroimagen.arviewer.data.offline.MarkerPreviews
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
 import ru.neuroimagen.arviewer.util.CrashReporter
 import javax.inject.Inject
@@ -22,7 +22,7 @@ import javax.inject.Inject
 class VPortalApp : Application() {
 
     @Inject lateinit var savedCodes: SavedCodeStore
-    @Inject lateinit var previews: MarkerPreviewGenerator
+    @Inject lateinit var previews: MarkerPreviews
 
     override fun onCreate() {
         super.onCreate()
