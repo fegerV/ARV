@@ -50,6 +50,17 @@
     <string name="saved_remove_files">Remove files</string>
     <string name="saved_remove_code">Remove code</string>
     <string name="saved_empty">Your AR codes will appear here</string>
+    <string name="saved_actions">Actions</string>
+    <string name="saved_qr_hint">Show this QR code to open the story</string>
+    <string name="saved_favorite_remove">Remove from favorites</string>
+    <string name="saved_empty_scan">Scan QR</string>
+    <string name="saved_title_fallback">AR story</string>
+    <string name="saved_preview_cd">AR story preview</string>
+    <string name="saved_info">Info</string>
+    <string name="saved_info_no_order">not specified</string>
+    <string name="saved_info_details">Order: %1$s · Size: %2$s</string>
+    <string name="saved_confirm_remove">This action cannot be undone. Continue?</string>
+    <string name="saved_subtitle_order">Order %1$s</string>
     <string name="saved_status_ready">Available offline</string>
     <string name="saved_status_queued">Download required</string>
     <string name="saved_status_downloading">Downloading</string>

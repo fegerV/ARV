@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    app:cardBackgroundColor="@color/ar_surface"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="2dp"
+    app:strokeColor="@color/ar_surface"
+    app:strokeWidth="1dp">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="12dp">
+
+        <ImageView
+            android:id="@+id/image_saved_preview"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:background="@color/ar_surface"
+            android:contentDescription="@string/saved_preview_cd"
+            android:scaleType="centerCrop"
+            android:src="@drawable/ic_saved_placeholder"
+            app:layout_constraintDimensionRatio="1:1"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/text_saved_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_margin="8dp"
+            android:background="@color/ar_background"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:textColor="@color/ar_text_primary"
+            android:textSize="12sp"
+            app:layout_constraintBottom_toBottomOf="@id/image_saved_preview"
+            app:layout_constraintStart_toStartOf="@id/image_saved_preview"
+            tools:text="@string/saved_status_ready" />
+
+        <ImageView
+            android:id="@+id/image_saved_favorite"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_margin="8dp"
+            android:background="@drawable/ar_button_small_background"
+            android:contentDescription="@null"
+            android:padding="9dp"
+            android:src="@drawable/ic_saved_star"
+            android:visibility="gone"
+            app:layout_constraintEnd_toEndOf="@id/image_saved_preview"
+            app:layout_constraintTop_toTopOf="@id/image_saved_preview" />
+
+        <TextView
+            android:id="@+id/text_saved_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/ar_text_primary"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/image_saved_preview"
+            tools:text="@string/saved_title_fallback" />
+
+        <TextView
+            android:id="@+id/text_saved_subtitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/ar_text_secondary"
+            android:textSize="13sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/text_saved_title"
+            tools:text="@string/saved_info_no_order" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/button_saved_primary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="48dp"
+            android:textAllCaps="false"
+            android:textColor="@color/ar_background"
+            app:backgroundTint="@color/primary_dark"
+            app:cornerRadius="12dp"
+            app:layout_constraintEnd_toStartOf="@id/button_saved_more"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/text_saved_subtitle"
+            app:layout_constraintHorizontal_chainStyle="spread"
+            tools:text="@string/saved_open" />
+
+        <ImageButton
+            android:id="@+id/button_saved_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/ar_button_small_background"
+            android:contentDescription="@string/saved_actions"
+            android:padding="12dp"
+            android:src="@drawable/ic_saved_more"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/text_saved_subtitle" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</com.google.android.material.card.MaterialCardView>

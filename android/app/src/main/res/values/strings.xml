@@ -147,6 +147,17 @@
     <string name="saved_remove_files">Удалить файлы</string>
     <string name="saved_remove_code">Удалить код</string>
     <string name="saved_empty">Здесь появятся ваши AR-коды</string>
+    <string name="saved_actions">Действия</string>
+    <string name="saved_qr_hint">Покажите этот QR-код, чтобы открыть историю</string>
+    <string name="saved_favorite_remove">Убрать из избранного</string>
+    <string name="saved_empty_scan">Сканировать QR</string>
+    <string name="saved_title_fallback">AR-история</string>
+    <string name="saved_preview_cd">Предпросмотр AR-истории</string>
+    <string name="saved_info">Информация</string>
+    <string name="saved_info_no_order">не указан</string>
+    <string name="saved_info_details">Заказ: %1$s · Размер: %2$s</string>
+    <string name="saved_confirm_remove">Это действие нельзя отменить. Продолжить?</string>
+    <string name="saved_subtitle_order">Заказ №%1$s</string>
     <string name="saved_status_ready">Доступен офлайн</string>
     <string name="saved_status_queued">Требуется загрузка</string>
     <string name="saved_status_downloading">Загрузка</string>

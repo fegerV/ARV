@@ -1,55 +1,131 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/content_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/ar_background"
-    android:orientation="vertical"
-    android:padding="16dp">
+    android:orientation="vertical">
 
-    <TextView
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar_saved_codes"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/saved_codes_title"
-        android:textColor="@android:color/white"
-        android:textSize="22sp"
-        android:textStyle="bold" />
+        android:background="@color/ar_background"
+        android:minHeight="?attr/actionBarSize"
+        app:navigationContentDescription="@string/ar_error_go_back"
+        app:navigationIcon="@drawable/ic_arrow_back_24"
+        app:title="@string/saved_codes_title"
+        app:titleTextColor="@color/ar_text_primary" />
 
     <EditText
         android:id="@+id/edit_saved_search"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:background="@color/ar_surface"
         android:hint="@string/saved_codes_search"
         android:importantForAutofill="no"
         android:inputType="text"
         android:minHeight="48dp"
-        android:textColor="@android:color/white" />
+        android:paddingHorizontal="16dp"
+        android:textColor="@color/ar_text_primary"
+        android:textColorHint="@color/ar_text_secondary" />
 
-    <Spinner
-        android:id="@+id/spinner_saved_filter"
+    <com.google.android.material.button.MaterialButtonToggleGroup
+        android:id="@+id/filter_toggle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:minHeight="48dp" />
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="12dp"
+        app:checkedButton="@id/filter_all"
+        app:selectionRequired="true"
+        app:singleSelection="true">
 
-    <ScrollView
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/filter_all"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:text="@string/saved_filter_all"
+            android:textAllCaps="false"
+            android:textColor="@color/ar_text_primary"
+            app:backgroundTint="@null"
+            app:strokeColor="@color/primary_dark"
+            app:strokeWidth="1dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/filter_offline"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:text="@string/saved_filter_offline"
+            android:textAllCaps="false"
+            android:textColor="@color/ar_text_primary"
+            app:backgroundTint="@null"
+            app:strokeColor="@color/primary_dark"
+            app:strokeWidth="1dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/filter_favorites"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minHeight="48dp"
+            android:text="@string/saved_filter_favorites"
+            android:textAllCaps="false"
+            android:textColor="@color/ar_text_primary"
+            app:backgroundTint="@null"
+            app:strokeColor="@color/primary_dark"
+            app:strokeWidth="1dp" />
+    </com.google.android.material.button.MaterialButtonToggleGroup>
+
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="12dp">
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recycler_saved_codes"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:padding="12dp" />
 
         <LinearLayout
-            android:id="@+id/saved_codes_list"
+            android:id="@+id/empty_state"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
 
-    <Button
-        android:id="@+id/button_saved_codes_back"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:minHeight="48dp"
-        android:text="@string/ar_error_go_back" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/saved_empty"
+                android:textColor="@color/ar_text_secondary"
+                android:textSize="16sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/button_empty_scan"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:minHeight="48dp"
+                android:text="@string/saved_empty_scan"
+                android:textAllCaps="false"
+                android:textColor="@color/ar_background"
+                app:backgroundTint="@color/primary_dark"
+                app:cornerRadius="12dp" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

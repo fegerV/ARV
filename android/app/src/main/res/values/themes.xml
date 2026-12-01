@@ -66,6 +66,22 @@
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
     </style>
     
+    <!-- My codes gallery: always dark with the #00A800 accent -->
+    <style name="Theme.VPortal.SavedCodes" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/primary_dark</item>
+        <item name="colorOnPrimary">@color/ar_background</item>
+        <item name="colorSecondary">@color/primary_dark</item>
+        <item name="colorOnSecondary">@color/ar_background</item>
+        <item name="android:colorBackground">@color/ar_background</item>
+        <item name="android:windowBackground">@color/ar_background</item>
+        <item name="colorSurface">@color/ar_surface</item>
+        <item name="colorOnSurface">@color/ar_text_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
+    </style>
+
     <!-- V-Portal Card Style -->
     <style name="Widget.VPortal.Card" parent="Widget.Material3.CardView.Elevated">
         <item name="cardBackgroundColor">@color/card_background</item>
