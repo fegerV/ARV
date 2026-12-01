@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="saved_save">Save</string>
+    <string name="record_quality_unavailable">Recording unavailable</string>
     <string name="app_name">V-Portal</string>
     <string name="app_description">Augmented reality viewer app.\nScan a QR code on a marker or enter the identifier manually.</string>
     <string name="splash_loading">Loading…</string>

@@ -103,6 +103,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -prop persist.sys.locale=ru-RU
           script: |
             cd android
             ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
@@ -221,6 +222,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -prop persist.sys.locale=ru-RU
           script: python3 scripts/android-upgrade-acceptance.py artifacts/previous-release/app-release.apk android/app/build/outputs/apk/release/app-release.apk
 
       - name: Upload signed upgrade evidence
