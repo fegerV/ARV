@@ -77,8 +77,9 @@ test('administrator cycle: login → create → QR → manifest → new story �
   // produced "Invalid unique_id format" when the link had a trailing slash.
   const uniqueId = String(content.unique_id)
   expect(uniqueId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
-  expect(content.public_link).toBeTruthy()
-  expect(String(content.public_link)).toContain(uniqueId)
+  expect(content.public_url || content.unique_link).toBeTruthy()
+  const publicUrl = new URL(content.public_url || content.unique_link, page.url()).href
+  expect(publicUrl).toContain(uniqueId)
   const manifest = await page.request.get(`/api/viewer/ar/${uniqueId}/manifest`)
   expect(manifest.ok(), await manifest.text()).toBeTruthy()
   const firstManifest = await manifest.json()
@@ -103,14 +104,22 @@ test('administrator cycle: login → create → QR → manifest → new story �
   expect(videos.length).toBeGreaterThanOrEqual(2)
   const newVideo = videos[videos.length - 1]
 
+  // Additional uploads start disabled. Enable this story for scheduling while
+  // retaining the original default, so only the date rule selects the new one.
+  const enabled = await page.request.patch(`/api/videos/ar-content/${content.id}/videos/${newVideo.id}/active`, {
+    headers: { 'X-CSRF-Token': await csrf(page) },
+    data: { is_active: true },
+  })
+  expect(enabled.ok(), await enabled.text()).toBeTruthy()
+
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const rule = await apiPost(page, `/api/rotation/ar-content/${content.id}`, {
     data: {
       rotation_type: 'date_specific',
-      default_video_id: String(firstManifest.video.id),
-      date_rules: JSON.stringify([{ date: tomorrow, video_id: newVideo.id, recurring: false }]),
-      video_sequence: '[]',
-      is_active: 'true',
+      default_video_id: firstManifest.video.id,
+      date_rules: [{ date: tomorrow, video_id: newVideo.id, recurring: false }],
+      video_sequence: [],
+      is_active: true,
     },
   })
   expect(rule.ok(), await rule.text()).toBeTruthy()
@@ -119,12 +128,16 @@ test('administrator cycle: login → create → QR → manifest → new story �
     data: { at: `${tomorrow}T12:00:00`, timezone: 'Asia/Yekaterinburg' },
   })
   expect(simulation.ok(), await simulation.text()).toBeTruthy()
-  expect((await simulation.json()).video_id).toBe(newVideo.id)
+  const simulated = await simulation.json()
+  expect(simulated.video_id).toBe(newVideo.id)
+  expect(simulated.source).toBe('date_rule')
+  expect(simulated.mutated).toBe(false)
 
   // The QR/UUID/public link are immutable across all edits.
   const finalDetail = await page.request.get(`/api/ar-content/${content.id}`)
   expect(finalDetail.ok()).toBeTruthy()
   const after = await finalDetail.json()
   expect(after.unique_id).toBe(uniqueId)
-  expect(after.public_link).toBe(content.public_link)
+  expect(after.public_url || after.unique_link).toBeTruthy()
+  expect(new URL(after.public_url || after.unique_link, page.url()).href).toBe(publicUrl)
 })

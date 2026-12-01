@@ -59,15 +59,23 @@ async def pg_factory(pg_engine):
     async with factory() as session:
         schema = f"qa_{uuid4().hex[:8]}"
         session.add(Company(id=1, name=schema, slug=schema))
+        await session.flush()
         session.add(Project(id=1, name="QA", company_id=1))
+        await session.flush()
         session.add(ARContent(
             id=1, project_id=1, company_id=1, order_number="QA-1",
             unique_id=str(uuid4()), status="ready", duration_years=1,
         ))
+        await session.flush()
         session.add(Video(
             id=1, ar_content_id=1, filename="qa.mp4", video_path="/tmp/qa.mp4",
             status="uploaded", is_active=True,
         ))
+        session.add(Video(
+            id=2, ar_content_id=1, filename="qa-2.mp4", video_path="/tmp/qa-2.mp4",
+            status="uploaded", is_active=False,
+        ))
+        await session.flush()
         await session.commit()
     yield factory
 
@@ -78,16 +86,25 @@ async def test_concurrent_claim_processes_job_once(pg_factory):
         session.add(MediaJob(id=1, video_id=1, ar_content_id=1, status="pending", attempts=0))
         await session.commit()
 
-    async with pg_factory() as first, pg_factory() as second:
-        winner = await media_queue._claim(first, 1, "worker-a")
-        loser = await media_queue._claim(second, 1, "worker-b")
-        assert winner is True
-        assert loser is False
+    barrier = asyncio.Barrier(2)
+
+    async def claim(worker):
+        async with pg_factory() as session:
+            # Acquire distinct connections before releasing both workers.
+            await session.connection()
+            await barrier.wait()
+            return await media_queue._claim(session, 1, worker)
+
+    results = await asyncio.wait_for(
+        asyncio.gather(claim("worker-a"), claim("worker-b")), timeout=15,
+    )
+    assert sorted(results) == [False, True]
 
     async with pg_factory() as session:
         job = await session.get(MediaJob, 1)
         assert job.status == "processing"
-        assert job.worker_id == "worker-a"
+        assert job.worker_id == ("worker-a" if results[0] else "worker-b")
+        assert job.attempts == 1
 
 
 @pytest.mark.asyncio
@@ -99,7 +116,7 @@ async def test_stuck_leases_recover_and_exhausted_jobs_go_dead(pg_factory):
             lease_until=past, attempts=1, max_attempts=3,
         ))
         session.add(MediaJob(
-            id=2, video_id=1, ar_content_id=1, status="processing", worker_id="gone",
+            id=2, video_id=2, ar_content_id=1, status="processing", worker_id="gone",
             lease_until=past, attempts=3, max_attempts=3,
         ))
         await session.commit()

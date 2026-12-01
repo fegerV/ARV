@@ -3,7 +3,6 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select, and_
-from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.ext.asyncio import AsyncSession
 import random
 import structlog
@@ -111,7 +110,7 @@ def compute_days_remaining(video: Video, now: datetime = None) -> int | None:
 
 
 async def get_active_video_schedule(video_id: int, db: AsyncSession, now: datetime = None) -> VideoSchedule | None:
-    """Get the currently active schedule for a video."""
+    """Get the earliest active window, including overlapping legacy schedules."""
     now = _ensure_utc(now) if now is not None else datetime.now(timezone.utc)
 
     stmt = select(VideoSchedule).where(
@@ -125,13 +124,9 @@ async def get_active_video_schedule(video_id: int, db: AsyncSession, now: dateti
         )
     )
     
+    stmt = stmt.order_by(VideoSchedule.start_time.asc(), VideoSchedule.id.asc()).limit(1)
     result = await db.execute(stmt)
-    try:
-        schedule = result.scalar_one_or_none()
-    except MultipleResultsFound:
-        # Duplicated/windows overlapping rows must not blow up playback.
-        logger.warning("ambiguous_active_schedule", video_id=video_id)
-        schedule = None
+    schedule = result.scalar_one_or_none()
 
     if schedule:
         logger.debug("active_schedule_found", video_id=video_id, schedule_id=schedule.id)

@@ -138,7 +138,6 @@ class QrScannerActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    @androidx.camera.core.ExperimentalGetImage
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     private fun processImage(imageProxy: ImageProxy) {
         if (!scannerActive || isProcessing || isFinishing || isDestroyed) {
