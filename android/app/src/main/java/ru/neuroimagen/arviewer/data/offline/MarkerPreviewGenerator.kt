@@ -29,7 +29,7 @@ class MarkerPreviewGenerator(private val files: OfflineFileStore) : MarkerPrevie
     override suspend fun ensure(
         uniqueId: String,
         revision: String?,
-        pruneStale: Boolean = false,
+        pruneStale: Boolean,
     ): File? = withContext(Dispatchers.IO) {
         val marker = files.markerFile(uniqueId, revision).takeIf { it.exists() }
             ?: newestMarker(uniqueId)
