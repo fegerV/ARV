@@ -65,12 +65,14 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          set -o pipefail
+          set +e
           ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace 2>&1 | tee /tmp/android-gradle.log
-          status=${PIPESTATUS[0]}
+          status=$?
+          set -e
           if [ "$status" -ne 0 ]; then
-            grep -E "^(e: |FAILURE:|Execution failed|What went wrong|> Task .*FAILED|.*error: )" /tmp/android-gradle.log \
-              | head -30 | while IFS= read -r line; do echo "::error::$line"; done
+            { grep -E "error:|FAILURE:|What went wrong|e: |FAILED" /tmp/android-gradle.log || true; } \
+              | head -25 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -20 /tmp/android-gradle.log | while IFS= read -r line; do echo "::error::tail: $line"; done
             exit "$status"
           fi
 
