@@ -34,37 +34,48 @@ class GalleryAcceptanceTest {
         try {
             for (width in listOf(320, 360, 393, 412)) {
                 for (font in listOf(1.0, 1.5)) {
-                    val density = if (font > 1.0) 200 else 160
-                    device.executeShellCommand("wm density $density")
-                    device.executeShellCommand("wm size ${width * density / 160}x${850 * density / 160}")
-                    device.executeShellCommand("settings put system font_scale $font")
+                    applyDisplay(width, font)
                     ActivityScenario.launch<SavedCodesActivity>(Intent(context, SavedCodesActivity::class.java)).use {
                         assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "recycler_saved_codes")), 10000))
                         val deadline = SystemClock.elapsedRealtime() + 20000
                         while (SystemClock.elapsedRealtime() < deadline && previewCount() < 12) SystemClock.sleep(100)
                         assertEquals("Legacy markers must get previews without a manifest or network", 12, previewCount())
                         device.waitForIdle()
+                        // Capture before asserting so a failure still leaves evidence.
+                        capture("gallery-${width}-font-$font")
+
+                        val config = context.resources.configuration
+                        assertTrue(
+                            "Width override did not reach the app: ${config.screenWidthDp}dp instead of ${width}dp",
+                            kotlin.math.abs(config.screenWidthDp - width) <= 2,
+                        )
+
                         val toolbar = device.findObject(By.text(context.getString(R.string.saved_codes_title)))
                         assertNotNull("Toolbar title must be visible", toolbar)
                         assertTrue("Toolbar must avoid status bar", toolbar!!.visibleBounds.top > 0)
+
                         val buttons = device.findObjects(By.res(context.packageName, "button_saved_primary"))
-                        assertTrue(buttons.isNotEmpty())
-                        assertTrue(buttons.all { button -> button.visibleBounds.width() >= 100 })
-                        // The grid keeps two columns while the effective width stays
-                        // above 320 dp; a large font scale narrows it on purpose, so
-                        // the column count is only asserted at the normal scale.
-                        if (font <= 1.0) {
-                            val firstRowTop = buttons.minOf { it.visibleBounds.top }
-                            assertTrue(
-                                "Two cards must share the first row at the normal font scale",
-                                buttons.count { it.visibleBounds.top == firstRowTop } >= 2,
-                            )
-                        }
+                        assertTrue("Cards must be rendered", buttons.isNotEmpty())
+                        assertTrue("Primary buttons must stay tappable", buttons.all { it.visibleBounds.width() >= 100 })
                         assertTrue(
                             "Cards must not overflow the screen",
                             buttons.all { it.visibleBounds.right <= device.displayWidth },
                         )
-                        capture("gallery-${width}-font-$font")
+
+                        // The grid holds two columns while the effective width stays at
+                        // or above 320 dp and drops to one below that (large font), so
+                        // the expected column count follows the same rule.
+                        val effectiveDp = (config.screenWidthDp / config.fontScale.coerceAtLeast(1f)).toInt()
+                        val expectedColumns = if (effectiveDp < 320) 1 else 2
+                        val firstRowTop = buttons.minOf { it.visibleBounds.top }
+                        val firstRowCount = buttons.count { it.visibleBounds.top == firstRowTop }
+                        assertEquals(
+                            "Expected $expectedColumns column(s) at ${config.screenWidthDp}dp / " +
+                                "font ${config.fontScale}, first row held $firstRowCount",
+                            expectedColumns,
+                            firstRowCount,
+                        )
+
                         if (width == 393 && font == 1.0) {
                             device.findObjects(By.res(context.packageName, "button_saved_more")).first().click()
                             assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "action_show_qr")), 3000))
@@ -112,6 +123,31 @@ class GalleryAcceptanceTest {
             device.findObject(By.res(context.packageName, "button_error_home")).click()
             assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "button_scan_qr")), 3000))
         }
+    }
+
+    /**
+     * Applies a display override and waits until the system actually reports it.
+     * The overrides propagate asynchronously, so launching the activity right
+     * after the shell commands can start it with the previous iteration's
+     * configuration (and therefore the previous column count).
+     */
+    private fun applyDisplay(widthDp: Int, font: Double) {
+        val density = if (font > 1.0) 200 else 160
+        val size = "${widthDp * density / 160}x${850 * density / 160}"
+        device.executeShellCommand("wm density $density")
+        device.executeShellCommand("wm size $size")
+        device.executeShellCommand("settings put system font_scale $font")
+        val deadline = SystemClock.elapsedRealtime() + 10000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val appliedSize = device.executeShellCommand("wm size").contains(size)
+            val appliedDensity = device.executeShellCommand("wm density").contains("Override density: $density")
+            if (appliedSize && appliedDensity) {
+                SystemClock.sleep(300)
+                return
+            }
+            SystemClock.sleep(100)
+        }
+        fail("Display override ${size}@${density}dpi was not applied within 10s")
     }
 
     private fun seedLegacyCodes() {
