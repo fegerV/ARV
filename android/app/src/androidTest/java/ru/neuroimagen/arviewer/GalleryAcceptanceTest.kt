@@ -29,18 +29,20 @@ class GalleryAcceptanceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val files = OfflineFileStore(File(context.filesDir, "offline"))
     private val codes = SavedCodeStore(files.indexFile())
-    // Evidence has to outlive UTP's uninstall of the app. getExternalFilesDir()
-    // and MediaStore rows owned by the package are deleted with it, and UTP
-    // consumes its own additionalTestOutputDir, so use the app's media
-    // directory instead: /sdcard/Android/media/<package> survives uninstall
-    // and is still readable through adb pull.
+    // Evidence cannot live in the app sandbox: UTP uninstalls the app after
+    // the run, which deletes filesDir and Android/data. Write into the app's
+    // external files first (the only place the app may write) and mirror the
+    // result into Download through the shell, whose files survive uninstall
+    // and are readable with adb pull.
     private val screenshots = File(
-        context.externalMediaDirs.firstOrNull() ?: context.filesDir,
+        context.getExternalFilesDir(null) ?: context.filesDir,
         "acceptance",
     ).apply {
         mkdirs()
         listFiles()?.filter { it.extension == "png" || it.extension == "xml" }?.forEach { it.delete() }
     }
+
+    private val evidenceDir = "/sdcard/Download/vportal-acceptance"
 
     /**
      * A headless emulator starts the daydream/screensaver after a minute of
@@ -235,5 +237,13 @@ class GalleryAcceptanceTest {
         )
         assertTrue("Screenshot $name must not be empty", image.length() > 0)
         device.dumpWindowHierarchy(File(screenshots, "$name.xml"))
+        publishEvidence(name)
+    }
+
+    /** Copies the sandbox screenshots to Download so they outlive uninstall. */
+    private fun publishEvidence(name: String) {
+        device.executeShellCommand("mkdir -p $evidenceDir")
+        device.executeShellCommand("cp -f ${screenshots.absolutePath}/$name.png $evidenceDir/")
+        device.executeShellCommand("cp -f ${screenshots.absolutePath}/$name.xml $evidenceDir/")
     }
 }
