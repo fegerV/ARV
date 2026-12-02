@@ -9,6 +9,8 @@ import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
@@ -26,7 +28,12 @@ class GalleryAcceptanceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val files = OfflineFileStore(File(context.filesDir, "offline"))
     private val codes = SavedCodeStore(files.indexFile())
-    private val screenshots = File(context.getExternalFilesDir(null), "acceptance").apply { mkdirs() }
+    // UTP copies additional test output to the host before uninstalling the app.
+    // Files kept in getExternalFilesDir() would be deleted with the package.
+    private val screenshots = File(
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+            ?: File(context.getExternalFilesDir(null), "acceptance").absolutePath,
+    ).apply { mkdirs() }
 
     @Test fun galleryAcrossWidthsAndFontScales() {
         device.executeShellCommand("cmd connectivity airplane-mode enable")
@@ -48,9 +55,12 @@ class GalleryAcceptanceTest {
                         // screen: it is exactly what the grid used to pick a span count.
                         var screenWidthDp = 0
                         var fontScale = 0f
+                        var spanCount = 0
                         scenario.onActivity { activity ->
                             screenWidthDp = activity.resources.configuration.screenWidthDp
                             fontScale = activity.resources.configuration.fontScale
+                            val recycler = activity.findViewById<RecyclerView>(R.id.recycler_saved_codes)
+                            spanCount = (recycler.layoutManager as GridLayoutManager).spanCount
                         }
                         assertTrue(
                             "Width override did not reach the activity: ${screenWidthDp}dp instead of ${width}dp",
@@ -71,16 +81,16 @@ class GalleryAcceptanceTest {
 
                         // The grid holds two columns while the effective width stays at
                         // or above 320 dp and drops to one below that (large font), so
-                        // the expected column count follows the same rule.
+                        // the expected column count follows the same rule. Read the
+                        // layout manager instead of inferring rows from button tops:
+                        // cards in one row may have different heights at large fonts.
                         val effectiveDp = (screenWidthDp / fontScale.coerceAtLeast(1f)).toInt()
                         val expectedColumns = if (effectiveDp < 320) 1 else 2
-                        val firstRowTop = buttons.minOf { it.visibleBounds.top }
-                        val firstRowCount = buttons.count { it.visibleBounds.top == firstRowTop }
                         assertEquals(
                             "Expected $expectedColumns column(s) at ${screenWidthDp}dp / " +
-                                "font $fontScale, first row held $firstRowCount",
+                                "font $fontScale",
                             expectedColumns,
-                            firstRowCount,
+                            spanCount,
                         )
 
                         if (width == 393 && font == 1.0) {
