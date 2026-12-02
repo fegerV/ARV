@@ -29,12 +29,18 @@ class GalleryAcceptanceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val files = OfflineFileStore(File(context.filesDir, "offline"))
     private val codes = SavedCodeStore(files.indexFile())
-    // UTP copies additional test output to the host before uninstalling the app.
-    // Files kept in getExternalFilesDir() would be deleted with the package.
+    // Evidence has to outlive UTP's uninstall of the app. getExternalFilesDir()
+    // and MediaStore rows owned by the package are deleted with it, and UTP
+    // consumes its own additionalTestOutputDir, so use the app's media
+    // directory instead: /sdcard/Android/media/<package> survives uninstall
+    // and is still readable through adb pull.
     private val screenshots = File(
-        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
-            ?: File(context.getExternalFilesDir(null), "acceptance").absolutePath,
-    ).apply { mkdirs() }
+        context.externalMediaDirs.firstOrNull() ?: context.filesDir,
+        "acceptance",
+    ).apply {
+        mkdirs()
+        listFiles()?.filter { it.extension == "png" || it.extension == "xml" }?.forEach { it.delete() }
+    }
 
     /**
      * A headless emulator starts the daydream/screensaver after a minute of
@@ -222,7 +228,12 @@ class GalleryAcceptanceTest {
 
     private fun capture(name: String) {
         device.waitForIdle()
-        assertTrue(device.takeScreenshot(File(screenshots, "$name.png")))
+        val image = File(screenshots, "$name.png")
+        assertTrue(
+            "Screenshot $name must be saved to ${screenshots.absolutePath}",
+            device.takeScreenshot(image),
+        )
+        assertTrue("Screenshot $name must not be empty", image.length() > 0)
         device.dumpWindowHierarchy(File(screenshots, "$name.xml"))
     }
 }
