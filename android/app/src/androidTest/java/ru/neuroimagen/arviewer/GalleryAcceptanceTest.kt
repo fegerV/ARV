@@ -77,6 +77,9 @@ class GalleryAcceptanceTest {
                         val deadline = SystemClock.elapsedRealtime() + 20000
                         while (SystemClock.elapsedRealtime() < deadline && previewCount() < 12) SystemClock.sleep(100)
                         assertEquals("Legacy markers must get previews without a manifest or network", 12, previewCount())
+                        // The adapter is rebound in one pass after the backfill
+                        // finishes; give that refresh a moment before capturing.
+                        SystemClock.sleep(1500)
                         device.waitForIdle()
                         // Capture before asserting so a failure still leaves evidence.
                         capture("gallery-${width}-font-$font")
@@ -131,8 +134,29 @@ class GalleryAcceptanceTest {
                             assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "image_saved_qr")), 3000))
                             capture("qr")
                             device.pressBack()
+                            assertTrue(
+                                device.wait(
+                                    Until.gone(By.res(context.packageName, "image_saved_qr")),
+                                    3000,
+                                ),
+                            )
                             device.findObject(By.res(context.packageName, "filter_favorites")).click()
+                            assertTrue(
+                                "Favorites filter must keep only the starred card",
+                                waitForPrimaryCount(1, 5000),
+                            )
                             capture("favorites")
+                            device.findObject(By.res(context.packageName, "filter_offline")).click()
+                            assertTrue(
+                                "Offline filter must be empty for downloadable fixtures",
+                                device.wait(
+                                    Until.hasObject(By.res(context.packageName, "button_empty_scan")),
+                                    5000,
+                                ),
+                            )
+                            capture("offline-empty")
+                            device.findObject(By.res(context.packageName, "filter_all")).click()
+                            assertTrue(waitForPrimaryCountAtLeast(2, 5000))
                             val search = device.findObject(By.res(context.packageName, "edit_saved_search"))
                             search.click()
                             search.text = "no matching story"
@@ -226,6 +250,24 @@ class GalleryAcceptanceTest {
 
     private fun previewCount() = codes.all().count { code ->
         files.packageDir(code.uniqueId).listFiles()?.any { it.name.startsWith("preview_") && it.extension == "webp" } == true
+    }
+
+    private fun waitForPrimaryCount(expected: Int, timeoutMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (device.findObjects(By.res(context.packageName, "button_saved_primary")).size == expected) return true
+            SystemClock.sleep(100)
+        }
+        return false
+    }
+
+    private fun waitForPrimaryCountAtLeast(expected: Int, timeoutMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (device.findObjects(By.res(context.packageName, "button_saved_primary")).size >= expected) return true
+            SystemClock.sleep(100)
+        }
+        return false
     }
 
     private fun capture(name: String) {

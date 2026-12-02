@@ -30,16 +30,21 @@
 
         <TextView
             android:id="@+id/text_saved_status"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_margin="4dp"
-            app:layout_constraintEnd_toEndOf="@id/image_saved_preview"
-            android:background="@color/ar_background"
+            android:layout_marginStart="8dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/saved_status_background"
+            android:ellipsize="end"
+            android:maxLines="1"
             android:paddingHorizontal="8dp"
             android:paddingVertical="4dp"
             android:textColor="@color/ar_text_primary"
-            android:textSize="12sp"
+            android:textSize="11sp"
+            app:layout_constrainedWidth="true"
             app:layout_constraintBottom_toBottomOf="@id/image_saved_preview"
+            app:layout_constraintEnd_toEndOf="@id/image_saved_preview"
+            app:layout_constraintHorizontal_bias="0"
             app:layout_constraintStart_toStartOf="@id/image_saved_preview"
             tools:text="@string/saved_status_ready" />
 
@@ -48,7 +53,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:layout_margin="8dp"
-            android:background="@drawable/ar_button_small_background"
+            android:background="@drawable/saved_overlay_circle"
             android:contentDescription="@null"
             android:padding="9dp"
             android:src="@drawable/ic_saved_star"
@@ -109,12 +114,13 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/ar_button_small_background"
+            android:background="@drawable/saved_overlay_circle"
             android:contentDescription="@string/saved_actions"
             android:padding="12dp"
             android:src="@drawable/ic_saved_more"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintTop_toTopOf="@id/image_saved_preview" />
+            app:layout_constraintTop_toTopOf="@id/image_saved_preview"
+            app:tint="@color/ar_text_primary" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 </com.google.android.material.card.MaterialCardView>

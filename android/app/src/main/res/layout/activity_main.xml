@@ -466,6 +466,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="52dp"
                 android:layout_marginBottom="12dp"
+                android:minWidth="220dp"
                 android:paddingHorizontal="32dp"
                 android:text="@string/retry"
                 android:textAllCaps="false"
@@ -477,6 +478,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginBottom="12dp"
+                android:minWidth="220dp"
                 android:paddingHorizontal="24dp"
                 android:text="@string/error_action_offline"
                 android:textAllCaps="false"
@@ -484,21 +486,33 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_error_my_codes"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginBottom="12dp"
+                android:minWidth="220dp"
                 android:paddingHorizontal="24dp"
                 android:text="@string/error_action_my_codes"
-                android:textAllCaps="false" />
+                android:textAllCaps="false"
+                android:textColor="@color/primary_dark"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/primary_dark"
+                app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_error_home"
+                style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="wrap_content"
                 android:layout_height="48dp"
                 android:layout_marginBottom="12dp"
+                android:minWidth="220dp"
                 android:paddingHorizontal="24dp"
                 android:text="@string/error_action_home"
-                android:textAllCaps="false" />
+                android:textAllCaps="false"
+                android:textColor="@color/primary_dark"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/primary_dark"
+                app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_error_back"
