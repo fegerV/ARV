@@ -15,6 +15,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.neuroimagen.arviewer.data.offline.*
@@ -35,6 +36,19 @@ class GalleryAcceptanceTest {
             ?: File(context.getExternalFilesDir(null), "acceptance").absolutePath,
     ).apply { mkdirs() }
 
+    /**
+     * A headless emulator starts the daydream/screensaver after a minute of
+     * idle time. Its window covers the app and UiAutomator sees no activity
+     * content at all, which used to fail the first test of a run before any
+     * screenshot was written. Keep the device awake for the whole run.
+     */
+    @Before fun keepDeviceAwake() {
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.executeShellCommand("settings put system screen_off_timeout 2147483647")
+        device.executeShellCommand("svc power stayon true")
+    }
+
     @Test fun galleryAcrossWidthsAndFontScales() {
         device.executeShellCommand("cmd connectivity airplane-mode enable")
         seedLegacyCodes()
@@ -43,7 +57,15 @@ class GalleryAcceptanceTest {
                 for (font in listOf(1.0, 1.5)) {
                     applyDisplay(width, font)
                     ActivityScenario.launch<SavedCodesActivity>(Intent(context, SavedCodesActivity::class.java)).use { scenario ->
-                        assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "recycler_saved_codes")), 10000))
+                        val recyclerReady = device.wait(
+                            Until.hasObject(By.res(context.packageName, "recycler_saved_codes")),
+                            20000,
+                        )
+                        if (!recyclerReady) capture("gallery-${width}-font-$font-timeout")
+                        assertTrue(
+                            "Gallery must render at ${width}dp / font $font",
+                            recyclerReady,
+                        )
                         val deadline = SystemClock.elapsedRealtime() + 20000
                         while (SystemClock.elapsedRealtime() < deadline && previewCount() < 12) SystemClock.sleep(100)
                         assertEquals("Legacy markers must get previews without a manifest or network", 12, previewCount())
@@ -135,10 +157,18 @@ class GalleryAcceptanceTest {
             .putExtra(MainActivity.EXTRA_PREPARE_UNIQUE_ID, "missing-offline-fixture")
             .putExtra(MainActivity.EXTRA_PREPARE_MODE, MainActivity.MODE_OPEN_OFFLINE)
         ActivityScenario.launch<MainActivity>(intent).use {
-            assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "button_error_home")), 10000))
+            val errorShown = device.wait(
+                Until.hasObject(By.res(context.packageName, "button_error_home")),
+                20000,
+            )
+            if (!errorShown) capture("offline-error-timeout")
+            assertTrue(
+                "Opening a missing offline code must show the error screen with Home",
+                errorShown,
+            )
             capture("offline-error")
             device.findObject(By.res(context.packageName, "button_error_home")).click()
-            assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "button_scan_qr")), 3000))
+            assertTrue(device.wait(Until.hasObject(By.res(context.packageName, "button_scan_qr")), 10000))
         }
     }
 
