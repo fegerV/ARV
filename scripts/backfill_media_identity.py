@@ -22,16 +22,18 @@ from app.services.media_identity import fingerprint
 
 async def backfill(limit: int, include_yandex: bool) -> int:
     changed = 0
+    examined = 0
     async with AsyncSessionLocal() as db:
         for model, path_col, hash_col, size_col in (
             (ARContent, ARContent.marker_path, ARContent.marker_checksum, ARContent.marker_size_bytes),
             (Video, Video.video_path, Video.checksum, Video.size_bytes),
         ):
-            statement = select(model).where(hash_col.is_(None), path_col.is_not(None)).order_by(model.id).limit(limit - changed)
+            statement = select(model).where(hash_col.is_(None), path_col.is_not(None)).order_by(model.id).limit(limit - examined)
             if not include_yandex:
                 statement = statement.where(~path_col.like("yadisk://%"))
             rows = (await db.execute(statement)).scalars().all()
             for row in rows:
+                examined += 1
                 path = getattr(row, path_col.key)
                 content = row if model is ARContent else await db.get(ARContent, row.ar_content_id)
                 unique_id, company_id, row_id = content.unique_id, content.company_id, row.id
@@ -59,7 +61,7 @@ async def backfill(limit: int, include_yandex: bool) -> int:
                 except (OSError, ValueError):
                     await db.rollback()
                     print(f"Skipped unreadable {model.__tablename__} id={row_id}")
-            if changed >= limit:
+            if examined >= limit:
                 break
     return changed
 

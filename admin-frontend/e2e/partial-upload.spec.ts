@@ -52,7 +52,7 @@ test('lost extra-video response survives reload without duplicating content or v
   expect(videos).toHaveLength(2)
   await page.setViewportSize({ width: 360, height: 800 })
   const closeMenu = page.getByRole('button', { name: 'Закрыть меню' })
-  if (await closeMenu.isVisible()) await closeMenu.click()
+  if (await page.locator('.sidebar.open').count()) await closeMenu.click()
   await page.screenshot({ path: '../artifacts/integration-partial-upload-mobile.png', fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
 })

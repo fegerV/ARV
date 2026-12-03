@@ -182,8 +182,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then break; fi
             sleep 1
           done
-          docker exec arv-ci-upgrade alembic current | grep 20261201_1000_nullable_vs_legacy
-          docker exec arv-ci-upgrade alembic heads | grep 20261201_1000_nullable_vs_legacy
+          docker exec arv-ci-upgrade alembic current | grep 20261203_1000_media_identity
+          docker exec arv-ci-upgrade alembic heads | grep 20261203_1000_media_identity
           docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_upgrade -Atc \
             "SELECT count(*) FROM pg_indexes WHERE indexname='uq_media_jobs_live'" | grep -qx 1
 
