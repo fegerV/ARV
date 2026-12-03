@@ -8,6 +8,7 @@ class OfflinePackageVerifier(
     private val files: OfflineFileStore,
     private val validity: OfflineValidity = OfflineValidity(),
     private val legacyManifestDirectory: File? = null,
+    private val leases: PlaybackLeases = PlaybackLeases(),
 ) {
     data class Verified(
         val manifest: ViewerManifest,
@@ -62,12 +63,25 @@ class OfflinePackageVerifier(
     fun publishManifest(uniqueId: String, manifest: ViewerManifest): Boolean =
         files.writeManifest(uniqueId, manifest)
 
+    /**
+     * Removes everything that is not the published package. A generation that
+     * a playback session still reads is retained and collected by the next
+     * pass, so an update never pulls the file out from under the player.
+     */
     fun deleteObsolete(uniqueId: String, keep: Set<String>) {
+        val published = files.readManifest(uniqueId)?.localGeneration
+        val activeDir = files.mediaDir(uniqueId, published)
+        // A legacy package keeps its media directly in the package directory.
+        val legacyLayout = published == null
         files.packageDir(uniqueId).listFiles()?.forEach { file ->
-            if (!file.isDirectory && file.name !in keep && file.name != "revoked" && !file.name.startsWith("preview_")) file.delete()
-            val generation = files.readManifest(uniqueId)?.localGeneration
-            if (file.isDirectory && file.name.startsWith("generation_") &&
-                file != files.mediaDir(uniqueId, generation)) file.deleteRecursively()
+            if (files.isPlaying(uniqueId, file, leases)) return@forEach
+            if (!file.isDirectory) {
+                if (file.name in keep || file.name == "revoked" || file.name.startsWith("preview_")) return@forEach
+                if (legacyLayout && (file.name.startsWith("marker_") || file.name.startsWith("video_"))) return@forEach
+                file.delete()
+                return@forEach
+            }
+            if (file.name.startsWith("generation_") && file != activeDir) file.deleteRecursively()
         }
         files.clearStaging(uniqueId)
     }

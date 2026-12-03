@@ -21,6 +21,7 @@ import ru.neuroimagen.arviewer.data.offline.DownloadStatus
 import ru.neuroimagen.arviewer.data.offline.EnsureResult
 import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
+import ru.neuroimagen.arviewer.data.offline.REASON_NO_SPACE
 import ru.neuroimagen.arviewer.data.offline.SavedCode
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
 import ru.neuroimagen.arviewer.data.repository.ManifestLoader
@@ -268,6 +269,7 @@ class MainViewModel @Inject constructor(
             }
             is EnsureResult.Failed -> {
                 val expired = result.reason == "expired"
+                val noSpace = result.reason == REASON_NO_SPACE
                 if (!result.offlineAvailable) {
                     savedCodes.setStatus(
                         id,
@@ -280,12 +282,17 @@ class MainViewModel @Inject constructor(
                 }
                 fail(
                     gen,
-                    if (expired) {
-                        ViewerError.Unavailable(
+                    when {
+                        expired -> ViewerError.Unavailable(
                             ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED,
                         )
-                    } else {
-                        ViewerError.Network(result.reason)
+                        // A full volume is a device condition, not a subscription
+                        // problem: say exactly what is missing and how to fix it.
+                        noSpace -> ViewerError.Storage(
+                            requiredBytes = result.requiredBytes ?: 0L,
+                            availableBytes = result.availableBytes ?: 0L,
+                        )
+                        else -> ViewerError.Network(result.reason)
                     },
                     retryable = !result.cancelled && !expired,
                     offlineAvailable = result.offlineAvailable,

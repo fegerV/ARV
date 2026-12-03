@@ -13,6 +13,7 @@ import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.OfflineContentRepositoryImpl
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
 import ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
+import ru.neuroimagen.arviewer.data.offline.PlaybackLeases
 import ru.neuroimagen.arviewer.data.offline.MarkerPreviews
 import ru.neuroimagen.arviewer.data.offline.MarkerPreviewGenerator
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
@@ -41,8 +42,16 @@ object OfflineModule {
 
     @Provides
     @Singleton
-    fun provideOfflinePackageVerifier(files: OfflineFileStore, @ApplicationContext context: Context): OfflinePackageVerifier =
-        OfflinePackageVerifier(files, legacyManifestDirectory = File(context.cacheDir, "manifest_cache"))
+    fun providePlaybackLeases(): PlaybackLeases = PlaybackLeases()
+
+    @Provides
+    @Singleton
+    fun provideOfflinePackageVerifier(
+        files: OfflineFileStore,
+        leases: PlaybackLeases,
+        @ApplicationContext context: Context,
+    ): OfflinePackageVerifier =
+        OfflinePackageVerifier(files, legacyManifestDirectory = File(context.cacheDir, "manifest_cache"), leases = leases)
 
     @Provides
     @Singleton

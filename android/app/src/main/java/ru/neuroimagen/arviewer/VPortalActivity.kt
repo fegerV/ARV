@@ -68,6 +68,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import ru.neuroimagen.arviewer.ui.VPortalViewModel
 import ru.neuroimagen.arviewer.util.CrashReporter
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
+import ru.neuroimagen.arviewer.data.offline.PlaybackLeases
 import ru.neuroimagen.arviewer.data.offline.AnalyticsEventQueue
 import ru.neuroimagen.arviewer.data.offline.QueuedAnalyticsEvent
 import java.util.UUID
@@ -93,6 +94,11 @@ class VPortalActivity : AppCompatActivity() {
 
     @Inject
     lateinit var offlineFileStore: OfflineFileStore
+
+    @Inject
+    lateinit var playbackLeases: PlaybackLeases
+
+    private var playbackLease: PlaybackLeases.Lease? = null
 
     private var currentManifest: ViewerManifest? = null
 
@@ -199,6 +205,8 @@ class VPortalActivity : AppCompatActivity() {
         floatingVideoPlayer = null
         exoPlayer?.release()
         exoPlayer = null
+        playbackLease?.close()
+        playbackLease = null
         arSession?.close()
         arSession = null
         super.onDestroy()
@@ -396,6 +404,10 @@ class VPortalActivity : AppCompatActivity() {
      */
     private fun setupArScene(session: Session, manifest: ViewerManifest) {
         currentManifest = manifest
+        // Hold the generation we are about to play: a concurrent update from
+        // the gallery must not delete the files under the running player.
+        playbackLease?.close()
+        playbackLease = playbackLeases.acquire(manifest.uniqueId, manifest.localGeneration)
         floatingVideoAspectRatio = resolveVideoAspectRatio(manifest)
         val renderer = ArRenderer(
             appContext = applicationContext,

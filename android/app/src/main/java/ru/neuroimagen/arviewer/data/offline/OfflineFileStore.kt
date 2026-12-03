@@ -18,6 +18,9 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
         root.mkdirs()
     }
 
+    /** Volume that holds every package; used for the free-space preflight. */
+    val directory: File get() = root
+
     fun packageDir(uniqueId: String): File = File(root, keyFor(uniqueId)).apply { mkdirs() }
 
     fun markerFile(uniqueId: String, revision: String?): File =
@@ -88,14 +91,29 @@ class OfflineFileStore(private val root: File, private val gson: Gson = Gson()) 
             matches(videoFile(uniqueId, manifest.video.videoRevision), manifest.video.videoSizeBytes, manifest.video.videoChecksum)
 
     /** Removes superseded media but always preserves preview files for the gallery. */
-    fun deleteHeavyMedia(uniqueId: String) {
+    fun deleteHeavyMedia(uniqueId: String, leases: PlaybackLeases? = null) {
         packageDir(uniqueId).listFiles()?.forEach { file ->
+            // Never delete what a live playback session is reading.
+            if (leases != null && isPlaying(uniqueId, file, leases)) return@forEach
             if (file.isDirectory) {
                 file.deleteRecursively()
             } else if (!file.name.startsWith("preview_") && file.name != "manifest.json" && file.name != "revoked") {
                 file.delete()
             }
         }
+    }
+
+    /**
+     * True when [file] belongs to a generation that a playback session still
+     * reads. Files directly in the package directory are the legacy layout,
+     * which is addressed as the `null` generation.
+     */
+    fun isPlaying(uniqueId: String, file: File, leases: PlaybackLeases): Boolean {
+        if (!file.isDirectory) return leases.isLeased(uniqueId, null)
+        val leased = leases.leasedGenerations(uniqueId)
+        if (leased.isEmpty()) return false
+        val name = file.name.removePrefix("generation_")
+        return leased.any { it != null && safeRevision(it) == name }
     }
 
     /**

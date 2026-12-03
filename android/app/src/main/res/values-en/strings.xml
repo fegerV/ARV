@@ -28,6 +28,7 @@
     <string name="error_server">Server error</string>
     <string name="error_unknown">Unknown error</string>
     <string name="error_camera_required">Camera access is required for AR. Grant permission in app settings.</string>
+    <string name="error_storage_insufficient">Not enough storage: %1$s MB needed, %2$s MB available. Remove downloads you no longer need in My codes and try again.</string>
     <string name="error_arcore_required">ARCore is required. Install it from the Play Store.</string>
     <string name="error_arcore_session">Failed to start AR session. Try restarting the app.</string>
     <string name="error_marker_quality">Marker image is not suitable for AR tracking.\n\nAutomatic recognition works best with photos containing sharp details and high contrast.\n\nTry uploading a different photo in your account.</string>

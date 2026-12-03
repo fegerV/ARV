@@ -18,8 +18,18 @@ sealed interface EnsureResult {
         val reason: String,
         val cancelled: Boolean = false,
         val offlineAvailable: Boolean = false,
+        /** Only for [REASON_NO_SPACE]: bytes the package still needs. */
+        val requiredBytes: Long? = null,
+        /** Only for [REASON_NO_SPACE]: bytes currently usable on the volume. */
+        val availableBytes: Long? = null,
     ) : EnsureResult
 }
+
+/** Reason reported when the volume cannot hold the remaining package. */
+const val REASON_NO_SPACE = "no_space"
+
+/** Reserve kept free after a download so the device stays usable. */
+private const val FREE_SPACE_RESERVE_BYTES = 8L * 1024 * 1024
 
 interface OfflineContentRepository {
     fun progress(uniqueId: String): StateFlow<DownloadProgress>
@@ -41,6 +51,7 @@ class OfflineContentRepositoryImpl(
     private val verifier: OfflinePackageVerifier,
     private val previews: MarkerPreviews,
     private val refreshManifest: suspend (String) -> ViewerManifest?,
+    private val space: StorageSpace = DeviceStorageSpace(),
 ) : OfflineContentRepository {
 
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
@@ -76,6 +87,9 @@ class OfflineContentRepositoryImpl(
         return lock.withLock {
             reset(uniqueId)
             emit(uniqueId, DownloadStatus.DOWNLOADING, DownloadStage.CHECKING)
+            // Collect leftovers from an interrupted run (and generations that
+            // are no longer leased) before a new generation is created.
+            verifier.deleteObsolete(uniqueId, keep = setOf(files.manifestFile(uniqueId).name))
 
             val old = verifier.verifiedPackage(uniqueId)
             if (verifier.isExpiredOrDeactivated(manifest)) {
@@ -108,6 +122,18 @@ class OfflineContentRepositoryImpl(
             var candidate = manifest.copy(localGeneration = java.util.UUID.randomUUID().toString())
             val markerTarget = files.markerForManifest(uniqueId, candidate)
             val videoTarget = files.videoForManifest(uniqueId, candidate)
+            // Fail before writing anything: a half-copied generation on a full
+            // volume is worse than a clear message with the old package intact.
+            spaceShortage(manifest, markerTarget, videoTarget)?.let { (required, available) ->
+                emit(uniqueId, DownloadStatus.FAILED, DownloadStage.CHECKING, error = REASON_NO_SPACE)
+                return@withLock EnsureResult.Failed(
+                    DownloadStage.CHECKING,
+                    REASON_NO_SPACE,
+                    offlineAvailable = old != null && !verifier.isRevoked(uniqueId),
+                    requiredBytes = required,
+                    availableBytes = available,
+                )
+            }
             try {
             if (!force && sameMarker) old!!.marker.copyTo(markerTarget, overwrite = true)
             if (!force && sameVideo) old!!.video.copyTo(videoTarget, overwrite = true)
@@ -194,6 +220,37 @@ class OfflineContentRepositoryImpl(
                 }
             }
         }
+    }
+
+    /**
+     * Free-space preflight for the bytes still missing from this package.
+     * Returns `(required, available)` when the volume is too small, or `null`
+     * when there is enough room or a size is unknown and cannot be predicted.
+     */
+    private fun spaceShortage(
+        manifest: ViewerManifest,
+        marker: File,
+        video: File,
+    ): Pair<Long, Long>? {
+        var needed = 0L
+        if (!OfflineFileStore.matches(marker, manifest.markerSizeBytes, manifest.markerChecksum)) {
+            needed += remainingBytes(manifest.markerSizeBytes, marker) ?: return null
+        }
+        if (!OfflineFileStore.matches(video, manifest.video.videoSizeBytes, manifest.video.videoChecksum)) {
+            needed += remainingBytes(manifest.video.videoSizeBytes, video) ?: return null
+        }
+        if (needed <= 0) return null
+        val usable = space.usableBytes(files.directory)
+        if (usable == Long.MAX_VALUE) return null
+        val required = needed + FREE_SPACE_RESERVE_BYTES
+        return if (usable < required) required to usable else null
+    }
+
+    /** Declared size minus an already downloaded `.part`; `null` when unknown. */
+    private fun remainingBytes(size: Long?, target: File): Long? {
+        val declared = size?.takeIf { it > 0 } ?: return null
+        val already = files.partFile(target).length().coerceAtMost(declared)
+        return (declared - already).coerceAtLeast(0)
     }
 
     /** A gallery thumbnail is an optimization; never fail playback because of it. */

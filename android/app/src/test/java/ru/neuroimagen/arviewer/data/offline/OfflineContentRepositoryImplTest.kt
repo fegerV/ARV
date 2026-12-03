@@ -236,8 +236,65 @@ class OfflineContentRepositoryImplTest {
         assertFalse(setup.files.manifestFile("id").exists())
     }
 
+    @Test
+    fun `insufficient space fails before writing and keeps the old package`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("no-space"))
+        setup.publish("old", setup.markerBytes, "old-video".toByteArray())
+        var downloads = 0
+        val repo = setup.repository(availableBytes = 1024L) { _, _, _ ->
+            downloads++
+            true
+        }
+        val result = repo.ensureReady(
+            setup.manifest("new", setup.markerBytes, "much-longer-new-video".toByteArray()),
+            "id",
+        )
+        assertTrue(result is EnsureResult.Failed)
+        result as EnsureResult.Failed
+        assertEquals(REASON_NO_SPACE, result.reason)
+        assertTrue("the previous package stays playable", result.offlineAvailable)
+        assertTrue((result.requiredBytes ?: 0L) > 1024L)
+        assertEquals(1024L, result.availableBytes)
+        assertEquals("nothing may be downloaded without room", 0, downloads)
+        assertNotNull(setup.verifier.verifiedPackage("id"))
+    }
+
+    @Test
+    fun `a generation still playing survives cleanup until the lease closes`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("lease"))
+        setup.publish("old", setup.markerBytes, "old-video".toByteArray())
+        val legacyMarker = setup.files.markerFile("id", "old")
+        assertTrue(legacyMarker.isFile)
+
+        val lease = setup.leases.acquire("id", setup.files.readManifest("id")?.localGeneration)
+        val repo = setup.repository { target, _, _ ->
+            target.writeBytes(if (target.name.startsWith("marker_")) setup.markerBytes else "new-video".toByteArray())
+            true
+        }
+        val updated = setup.manifest("new", setup.markerBytes, "new-video".toByteArray())
+        assertTrue(repo.ensureReady(updated, "id") is EnsureResult.Ready)
+        assertTrue("playing media must not be deleted", legacyMarker.isFile)
+
+        lease.close()
+        setup.verifier.deleteObsolete("id", keep = setOf(setup.files.manifestFile("id").name))
+        assertFalse("released media is collected on the next pass", legacyMarker.isFile)
+    }
+
+    @Test
+    fun `cleanup keeps a legacy package that has no generation yet`() {
+        val setup = Setup(temporaryFolder.newFolder("legacy-keep"))
+        setup.publish("old", setup.markerBytes, "old-video".toByteArray())
+        val marker = setup.files.markerFile("id", "old")
+        assertTrue(marker.isFile)
+        setup.verifier.deleteObsolete("id", keep = setOf(setup.files.manifestFile("id").name))
+        assertTrue("legacy media must not be swept before a replacement exists", marker.isFile)
+        assertNotNull(setup.verifier.verifiedPackage("id"))
+    }
+
     private class Setup(root: File) {
         val files = OfflineFileStore(root)
+        val leases = PlaybackLeases()
+        val verifier = OfflinePackageVerifier(files, leases = leases)
         val markerBytes: ByteArray = smallPng()
         var previewCalls = 0
         val previews = object : MarkerPreviews {
@@ -278,7 +335,10 @@ class OfflineContentRepositoryImplTest {
             markerChecksum = OfflineFileStore.sha256Bytes(marker),
         )
 
-        fun repository(handler: suspend (File, (Long, Long?) -> Unit, () -> Boolean) -> Boolean) =
+        fun repository(
+            availableBytes: Long = Long.MAX_VALUE,
+            handler: suspend (File, (Long, Long?) -> Unit, () -> Boolean) -> Boolean,
+        ) =
             OfflineContentRepositoryImpl(
                 files = files,
                 downloader = object : FileDownloader {
@@ -294,9 +354,10 @@ class OfflineContentRepositoryImplTest {
                         maxAttempts: Int,
                     ): Boolean = handler(target, onProgress, isCancelled)
                 },
-                verifier = OfflinePackageVerifier(files),
+                verifier = verifier,
                 previews = previews,
                 refreshManifest = { null },
+                space = StorageSpace { availableBytes },
             )
 
         private fun smallPng(): ByteArray = java.util.Base64.getDecoder().decode(

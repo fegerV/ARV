@@ -51,6 +51,7 @@ class SavedCodesActivity : AppCompatActivity() {
     @Inject lateinit var offlineFileStore: OfflineFileStore
     @Inject lateinit var previews: ru.neuroimagen.arviewer.data.offline.MarkerPreviews
     @Inject lateinit var verifier: ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
+    @Inject lateinit var playbackLeases: ru.neuroimagen.arviewer.data.offline.PlaybackLeases
 
     private var filter: Filter = Filter.ALL
     private var query = ""
@@ -458,7 +459,7 @@ class SavedCodesActivity : AppCompatActivity() {
 
     /** Removes media only; the code, its name and the gallery preview survive. */
     private fun deleteHeavyFiles(uniqueId: String) {
-        offlineFileStore.deleteHeavyMedia(uniqueId)
+        offlineFileStore.deleteHeavyMedia(uniqueId, playbackLeases)
     }
 
     private class GridSpacingDecoration(
