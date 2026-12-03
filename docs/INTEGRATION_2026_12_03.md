@@ -176,6 +176,58 @@ workflow red; it did not reproduce on `b80ac38`, and no timeout setting in
 `build-mobile.yml` explains it. Emulator acceptance and signed-upgrade
 acceptance are `workflow_dispatch` jobs and were not run for this commit.
 
+## Admin v2 button/UX audit
+
+Every Admin v2 route was opened in a real browser (Chrome via Playwright)
+against a disposable SQLite backend, and every safe control was clicked:
+`e2e/admin-ui-walkthrough.spec.ts` covers 14 routes, all 11 sidebar links, the
+theme toggle, the user menu (outside click and Escape), the command palette,
+the content list view switch/sorting/filter chips, the calendar range check,
+settings dirty-section confirmation, notification tabs and all three content
+detail tabs. The test fails on uncaught exceptions, console errors and 5xx
+responses; it ignores destructive buttons (delete/archive/create) on purpose.
+It passed with zero runtime problems.
+
+Confirmed defects and fixes:
+
+- Content list showed `Проект #id` for every row unless a company filter was
+  set. The project-options request was scoped to the selected company; it now
+  fetches tenant-wide options once and filters the dropdown locally.
+- `Календарь историй`: `contentId` was dead state and an inverted date range
+  silently did nothing. Both were removed/fixed with a visible error, and the
+  card now shows a loading state instead of an empty rectangle.
+- `RotationPanel` copy: "Плав" → "План".
+- `Удалить` on the content hero and `Создать первую` on the backups page had no
+  busy guard; both are disabled while the corresponding mutation runs.
+- Settings dropped edits silently when switching sections; the section nav now
+  warns before discarding changes and marks other dirty sections with a dot.
+- The user menu stayed open after clicking elsewhere. It now closes on an
+  outside click, Escape or route change, and exposes `aria-expanded`/`menu`.
+- `Создать ещё` kept the previous customer's name/phone/email; customer fields
+  are now cleared so personal data cannot leak into the next order.
+- Upload progress jumped backwards between files; the displayed figure now
+  includes completed files (`uploadTotal`/`uploadDone` were dead state).
+- Header buttons stacked into two rows on long titles, the sidebar's active
+  item could be clipped on short windows, and the hero order number wrapped in
+  the middle of the token. Layout rules now keep actions on one row and scroll
+  the active nav item into view.
+- `InfoPanel` printed the raw status (`ready`); it now uses the same localized
+  `StatusBadge` as the rest of the admin.
+- `ARContentWithLinks` required `qr_code_url`, `photo_url` and `video_url` to be
+  strings although the columns are nullable. A row with any missing URL made
+  `/api/ar-content/{id}` return 500 (reproduced locally). The schema now accepts
+  nulls and a regression test pins it.
+
+Not implemented (would be new features, not defects): Yandex Disk
+setup/OAuth/diagnostics in Admin v2, per-item storage quota/units, and an
+inline settings/backup retention editor. These remain product gaps from the
+brief rather than broken controls.
+
+Local verification: `npm run check`, `npm run test` (5 passing), `npm run build`,
+and `bash scripts/run_tests.sh tests/test_ar_content_api.py` (13 passing). The
+two existing Playwright journey specs still cannot complete locally because
+this Python environment has no `cv2` and no `ffprobe`; both are CI-only.
+
 ## Outstanding gates from the full brief
 
 The work above is not completion of every item in the brief:
