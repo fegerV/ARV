@@ -63,5 +63,16 @@ A successful build is **not** UI acceptance. Run
 ## Known external blocker
 
 The TLS certificate for `ar.neuroimagen.ru` was observed expired
-(`notAfter 2026-11-30T12:14:07Z`). Renewal is a server-side action and is not
-part of this client release; network-dependent physical checks require it.
+(`notAfter 2026-11-30T12:14:07Z`) while this plan was written. Re-checked on
+2026-12-03: the chain and hostname verify, and the certificate is valid from
+2026-12-01 09:13:10 UTC to 2027-03-01 09:13:09 UTC, so the host was renewed.
+Automatic renewal was not inspected and must be confirmed on the deployment
+before the next expiry. Do not disable TLS verification in the app or on the
+server to work around an expiry.
+
+## Offline limits (added after this plan)
+
+Free-space preflight, playback leases and bounded generation retention are
+described in `docs/OFFLINE-CONTENT-ARCHITECTURE.md`. A storage screen in
+"My codes" shows code count, offline size, cache size and the largest stories,
+and clears only regenerable caches.
