@@ -30,6 +30,7 @@ import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
 import ru.neuroimagen.arviewer.data.offline.SavedCode
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
+import ru.neuroimagen.arviewer.data.offline.formatMb
 import ru.neuroimagen.arviewer.databinding.ActivitySavedCodesBinding
 import ru.neuroimagen.arviewer.databinding.DialogSavedCodeActionsBinding
 import ru.neuroimagen.arviewer.databinding.DialogSavedCodeQrBinding
@@ -52,6 +53,7 @@ class SavedCodesActivity : AppCompatActivity() {
     @Inject lateinit var previews: ru.neuroimagen.arviewer.data.offline.MarkerPreviews
     @Inject lateinit var verifier: ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
     @Inject lateinit var playbackLeases: ru.neuroimagen.arviewer.data.offline.PlaybackLeases
+    @Inject lateinit var storageUsage: ru.neuroimagen.arviewer.data.offline.StorageUsageReporter
 
     private var filter: Filter = Filter.ALL
     private var query = ""
@@ -106,6 +108,15 @@ class SavedCodesActivity : AppCompatActivity() {
 
     private fun setupUi() {
         binding.toolbarSavedCodes.setNavigationOnClickListener { finish() }
+        binding.toolbarSavedCodes.inflateMenu(R.menu.menu_saved_codes)
+        binding.toolbarSavedCodes.setOnMenuItemClickListener { item ->
+            if (item.itemId == R.id.action_storage) {
+                showStorage()
+                true
+            } else {
+                false
+            }
+        }
 
         binding.editSavedSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -460,6 +471,49 @@ class SavedCodesActivity : AppCompatActivity() {
     /** Removes media only; the code, its name and the gallery preview survive. */
     private fun deleteHeavyFiles(uniqueId: String) {
         offlineFileStore.deleteHeavyMedia(uniqueId, playbackLeases)
+    }
+
+    /**
+     * Device storage facts: saved codes, the space their packages take and the
+     * regenerable cache. Downloaded packages are never deleted from here —
+     * that stays an explicit per-code action that keeps the preview.
+     */
+    private fun showStorage() {
+        lifecycleScope.launch {
+            val usage = storageUsage.snapshot(getString(R.string.saved_title_fallback))
+            if (isFinishing || isDestroyed) return@launch
+            val lines = buildList {
+                add(getString(R.string.storage_codes_count, usage.codeCount))
+                add(getString(R.string.storage_offline_total, formatMb(usage.offlineBytes)))
+                add(getString(R.string.storage_cache_total, formatMb(usage.cacheBytes)))
+                if (usage.stories.isEmpty()) {
+                    add(getString(R.string.storage_none))
+                } else {
+                    // Largest first: that is what the user may want to remove.
+                    usage.stories.take(8).forEach { story ->
+                        add(getString(R.string.storage_story_line, story.name, formatMb(story.bytes)))
+                    }
+                }
+            }
+            AlertDialog.Builder(this@SavedCodesActivity)
+                .setTitle(R.string.storage_title)
+                .setMessage(lines.joinToString("\n"))
+                .setPositiveButton(R.string.storage_clear_cache) { _, _ -> clearCache() }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun clearCache() {
+        lifecycleScope.launch {
+            val freed = storageUsage.clearCache()
+            Toast.makeText(
+                this@SavedCodesActivity,
+                getString(R.string.storage_cache_cleared, formatMb(freed)),
+                Toast.LENGTH_SHORT,
+            ).show()
+            refresh()
+        }
     }
 
     private class GridSpacingDecoration(

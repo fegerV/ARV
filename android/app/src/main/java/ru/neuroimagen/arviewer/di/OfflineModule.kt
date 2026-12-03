@@ -17,6 +17,7 @@ import ru.neuroimagen.arviewer.data.offline.PlaybackLeases
 import ru.neuroimagen.arviewer.data.offline.MarkerPreviews
 import ru.neuroimagen.arviewer.data.offline.MarkerPreviewGenerator
 import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
+import ru.neuroimagen.arviewer.data.offline.StorageUsageReporter
 import ru.neuroimagen.arviewer.data.repository.ManifestLoader
 import java.io.File
 import javax.inject.Singleton
@@ -58,6 +59,22 @@ object OfflineModule {
     fun provideMarkerPreviewGenerator(files: OfflineFileStore, downloader: FileDownloader, manifests: ManifestLoader,
         @ApplicationContext context: Context): MarkerPreviews =
         MarkerPreviewGenerator(files, downloader, manifests, File(context.cacheDir, "marker_cache"))
+
+    @Provides
+    @Singleton
+    fun provideStorageUsageReporter(
+        files: OfflineFileStore,
+        codes: SavedCodeStore,
+        @ApplicationContext context: Context,
+    ): StorageUsageReporter = StorageUsageReporter(
+        files = files,
+        codes = codes,
+        cacheDirs = listOf(
+            File(context.cacheDir, "manifest_cache"),
+            File(context.cacheDir, "marker_cache"),
+        ),
+        mediaCacheDir = File(context.cacheDir, "video_cache"),
+    )
 
     @Provides
     @Singleton

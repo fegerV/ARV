@@ -168,6 +168,14 @@
     <string name="saved_status_downloading">Загрузка</string>
     <string name="saved_status_failed">Ошибка загрузки</string>
     <string name="saved_status_expired">Срок истёк</string>
+    <string name="storage_title">Хранилище</string>
+    <string name="storage_codes_count">Сохранённых кодов: %1$d</string>
+    <string name="storage_offline_total">Офлайн-истории: %1$s</string>
+    <string name="storage_cache_total">Временный кеш: %1$s</string>
+    <string name="storage_story_line">%1$s — %2$s</string>
+    <string name="storage_clear_cache">Очистить кеш</string>
+    <string name="storage_cache_cleared">Освобождено %1$s</string>
+    <string name="storage_none">Пока нет сохранённых историй</string>
     <string name="download_waiting">Подготовка загрузки</string>
     <string name="error_microphone_required">Для записи со звуком нужен доступ к микрофону</string>
     

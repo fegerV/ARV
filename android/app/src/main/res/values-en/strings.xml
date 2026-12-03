@@ -71,6 +71,14 @@
     <string name="saved_status_downloading">Downloading</string>
     <string name="saved_status_failed">Download failed</string>
     <string name="saved_status_expired">Expired</string>
+    <string name="storage_title">Storage</string>
+    <string name="storage_codes_count">Saved codes: %1$d</string>
+    <string name="storage_offline_total">Offline stories: %1$s</string>
+    <string name="storage_cache_total">Temporary cache: %1$s</string>
+    <string name="storage_story_line">%1$s — %2$s</string>
+    <string name="storage_clear_cache">Clear cache</string>
+    <string name="storage_cache_cleared">Freed %1$s</string>
+    <string name="storage_none">No saved stories yet</string>
     <string name="download_waiting">Preparing download</string>
     <string name="error_microphone_required">Microphone access is required for recording with sound</string>
 
