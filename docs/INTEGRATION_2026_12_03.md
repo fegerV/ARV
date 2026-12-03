@@ -121,6 +121,9 @@ Three further commits on the same branch, each verified locally before commit:
 | `88f04d5` | free-space preflight, playback leases, bounded generation retention |
 | `77d5f35` | idempotent AR object creation (server + admin form) |
 | `d226ebb` | Android storage screen and safe cache cleanup |
+| `cba81aa` | keep `manifest.json.old` when cleanup runs before a download |
+| `f98d74a`, `dfb45d3` | documentation and TLS re-check |
+| `b80ac38` | Docker smoke asserts the schema is at the current head |
 
 New contracts:
 
@@ -138,26 +141,40 @@ New contracts:
 
 Verification performed locally on this machine:
 
-- Android `testDebugUnitTest`: 75 tests, 0 failures, including 9 new tests for
-  space shortage, lease protection, legacy-package safety, lease refcounting
-  and storage accounting. `lintDebug` clean.
+- Android `testDebugUnitTest`: 76 tests, 0 failures, including 10 new tests for
+  space shortage, lease protection, legacy-package safety, manifest-backup
+  safety, lease refcounting and storage accounting. `lintDebug` clean.
 - Backend: `tests/test_creation_idempotency.py` (8 tests),
   `test_ar_content_api`, `test_ar_content_utils`, `test_migrations`,
-  `test_media_queue`, `test_manifest_cache` — 36 tests, 0 failures.
+  `test_media_queue`, `test_manifest_cache` — 36 tests, 0 failures. The full
+  suite excluding the OpenCV-dependent module: 639 passed, 12 skipped, 2 failed
+  — both failures are `test_create_upload_http.py`, which cannot import `cv2`
+  on this workstation (the pre-existing test fails identically).
+- Migration chain on a disposable SQLite database: upgrade → downgrade →
+  upgrade ends at `20261203_1100_creation_idempotency (head)`.
 - Admin v2: `npm run check` clean, 5 unit tests pass, production build succeeds.
 - Not run locally: the HTTP create/upload round trip in
-  `tests/integration/test_create_upload_http.py` (this workstation has no
-  OpenCV), the emulator instrumentation test for visible download progress, and
-  any PostgreSQL-backed Android test. These require CI.
+  `tests/integration/test_create_upload_http.py` (no OpenCV), the emulator
+  instrumentation test for visible download progress, and any PostgreSQL-backed
+  Android test.
 
-CI state at `a0f4a41` (the head before these commits): Backend, Admin v2,
-Docker smoke, Android (APK) — including signed release APK/AAB and signature
-verification — and the dependency audit passed. The only red job is
-`iOS (Simulator)`, which was cancelled at exactly 15 minutes with no
-`timeout-minutes` in `build-mobile.yml`; the cause is not visible without job
-logs (the API requires authentication). iOS is out of scope for this brief, but
-the workflow conclusion is still red and must be resolved or explicitly waived
-before the branch can be called green.
+CI on `b80ac38` — all four workflows green:
+
+- Backend (tests, lint): https://github.com/fegerV/ARV/actions/runs/47157682035
+  (`test`, `lint`, `postgres-migrations`, `dependency-audit`).
+- Admin v2 (Vue): https://github.com/fegerV/ARV/actions/runs/47157681936
+  (`build`, `e2e`).
+- Docker production smoke: https://github.com/fegerV/ARV/actions/runs/47157681938
+  (fresh deployment, media queue drain, backup/restore, upgrade from a previous
+  schema with data preserved).
+- Build Mobile: https://github.com/fegerV/ARV/actions/runs/47157682019
+  (`Android (APK)` including signed release APK/AAB and signature verification,
+  and `iOS (Simulator)`).
+
+An earlier run cancelled `iOS (Simulator)` at exactly 15 minutes and turned the
+workflow red; it did not reproduce on `b80ac38`, and no timeout setting in
+`build-mobile.yml` explains it. Emulator acceptance and signed-upgrade
+acceptance are `workflow_dispatch` jobs and were not run for this commit.
 
 ## Outstanding gates from the full brief
 
@@ -165,7 +182,10 @@ The work above is not completion of every item in the brief:
 
 - Initial create-request response loss is now covered by `Idempotency-Key`
   (`77d5f35`). Partial-edit recovery (photo replacement and additional videos
-  inside an existing object) still has no equivalent key and remains open.
+  inside an existing object) still has no equivalent key. Editing the form
+  between a lost response and the retry changes the client fingerprint, which
+  starts a new key and can still duplicate the object; the retry must use the
+  same form and the same files.
 - ~~Active-session file leases, bounded generation retention and a free-space
   preflight~~ — implemented in `88f04d5` with unit coverage; the simultaneous
   update/playback scenario is covered at unit level only, not on a device.
@@ -181,8 +201,10 @@ The work above is not completion of every item in the brief:
   upgrade automation does not establish 1.0.6 physical upgrade acceptance.
 - Live Yandex OAuth/token renewal, byte ranges and media replacement acceptance
   have not been performed using an authorized test organization.
-- Final-SHA green CI (including the iOS job), Docker restore media hashes and
-  physical checks are required before changing the NO-GO verdict.
+- Final-SHA green CI is achieved on `b80ac38`, but the `workflow_dispatch`
+  emulator acceptance and signed-upgrade acceptance jobs, Docker restore media
+  hashes and all physical checks remain required before changing the NO-GO
+  verdict.
 
 ## Deployment decision
 
