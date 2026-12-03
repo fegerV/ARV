@@ -77,6 +77,9 @@ class OfflinePackageVerifier(
             if (files.isPlaying(uniqueId, file, leases)) return@forEach
             if (!file.isDirectory) {
                 if (file.name in keep || file.name == "revoked" || file.name.startsWith("preview_")) return@forEach
+                // manifest.json.old is the last good copy after an interrupted
+                // atomic write; readManifest falls back to it.
+                if (file.name.startsWith("manifest.json")) return@forEach
                 if (legacyLayout && (file.name.startsWith("marker_") || file.name.startsWith("video_"))) return@forEach
                 file.delete()
                 return@forEach

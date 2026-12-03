@@ -291,6 +291,17 @@ class OfflineContentRepositoryImplTest {
         assertNotNull(setup.verifier.verifiedPackage("id"))
     }
 
+    @Test
+    fun `cleanup keeps the last good manifest backup`() {
+        val setup = Setup(temporaryFolder.newFolder("manifest-backup"))
+        setup.publish("old", setup.markerBytes, "old-video".toByteArray())
+        val backup = File(setup.files.packageDir("id"), "manifest.json.old").apply {
+            writeText(setup.files.manifestFile("id").readText())
+        }
+        setup.verifier.deleteObsolete("id", keep = setOf(setup.files.manifestFile("id").name))
+        assertTrue("an interrupted atomic write must stay recoverable", backup.isFile)
+    }
+
     private class Setup(root: File) {
         val files = OfflineFileStore(root)
         val leases = PlaybackLeases()
