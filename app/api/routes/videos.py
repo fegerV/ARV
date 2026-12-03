@@ -475,7 +475,7 @@ async def upload_videos(
             # Update video record
             video.video_path = db_video_path
             video.video_url = db_video_url
-            video.preview_url = db_video_url
+            # The thumbnail job owns preview_url; a video file is not an image.
             video.duration = (
                 int(metadata["duration"])
                 if metadata.get("duration") is not None

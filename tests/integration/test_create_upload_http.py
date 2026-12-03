@@ -140,6 +140,9 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
             select(Video).where(Video.ar_content_id == content.id)
         )).scalars().first()
         assert video_row is not None
+        # A video file is not an image: until the thumbnail job runs there must
+        # be no preview_url, otherwise every admin <img> renders broken.
+        assert video_row.preview_url is None
         jobs = (await session.execute(
             select(MediaJob).where(MediaJob.video_id == video_row.id)
         )).scalars().all()

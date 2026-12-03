@@ -790,7 +790,9 @@ async def _create_ar_content(
             filename=video_filename,
             video_path=db_video_path,
             video_url=video_url,
-            preview_url=video_url,
+            # preview_url stays empty until the thumbnail job extracts a real
+            # frame; pointing it at the video makes every <img> in the admin
+            # (and the manifest thumbnail) a broken image.
             checksum=getattr(video_file, "media_checksum", None),
             size_bytes=getattr(video_file, "media_size_bytes", None),
             is_active=True,
@@ -1596,7 +1598,7 @@ async def update_ar_content_video(
         active_video.size_bytes = getattr(video, "media_size_bytes", None)
         active_video.video_url = video_url_val
         active_video.filename = video_filename
-        active_video.preview_url = video_url_val
+        # Keep the last real thumbnail visible while force=True regenerates it.
         active_video.status = "ready"
 
     await db.commit()
