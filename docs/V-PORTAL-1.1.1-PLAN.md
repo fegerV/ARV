@@ -1,5 +1,8 @@
 # V-Portal 1.1.1 — release plan (Android)
 
+> 2026-12-03 integration update: see [integration report](INTEGRATION_2026_12_03.md) for the new media migration, manifest/status contracts, observed checks and outstanding gates. Production rollout remains NO-GO; earlier green runs do not certify the integrated PR head. Physical checks are not marked complete.
+
+
 Version `1.1.1`, `versionCode = 8`, `applicationId = ru.neuroimagen.arviewer`
 unchanged. The release key, QR/UUID format, deep links, Viewer Manifest v1 and
 all saved user data remain compatible with 1.1.0. No backend change is required.

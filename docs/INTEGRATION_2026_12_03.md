@@ -1,0 +1,147 @@
+# ARV / Admin v2 / V-Portal integration — 2026-12-03
+
+Status: **NO-GO for production rollout**. PR: https://github.com/fegerV/ARV/pull/127.
+This report supplements, rather than replaces, the earlier release acceptance.
+Production was not modified. No physical-device acceptance is claimed.
+
+## Integrated base
+
+Branch `integration/arv-vportal-operations` starts at main
+`b8d75403bd38ddaaf983c39dd2a0397837648bdc` (PR #126) and merges
+`77aab34547a78fbf48ba931555783f9996db0aa2` from V-Portal acceptance.
+`develop` at `20ea8b1e019ceb0d89c00242b2bbc1c12363449f` is included.
+The integration did not replace newer backend files with older Android-branch files.
+The publisher confirmed RuStore still has 1.0.6: retain 1.1.1 / versionCode 8,
+applicationId `ru.neuroimagen.arviewer` and the existing signing key.
+
+Implementation commits: `4400aef` (Android), `708c6d4` (backend contracts),
+`77fc165` (device analytics), `3a84974` (recoverable upload UI).
+Subsequent CI corrections are separate commits in the same PR.
+Do not treat a run on an earlier SHA as acceptance of a later SHA.
+
+## Implemented contracts
+
+- Manifest v1 remains v1. `ready` and `active` are playable; all other statuses
+  fail closed. Content and video/offline deadlines still apply. Unknown status
+  is not displayed as subscription expiry.
+- Normal saved opening checks the network with an eight-second deadline.
+  Explicit offline opening does not require a network request. A network failure
+  can use a verified valid package; a typed `/check` restriction revokes it.
+  A raw HTTP 403/404 alone is not proof that the object was deleted.
+- `marker_revision` / `video_revision` now use persisted SHA-256 values, also
+  exposed as checksums with byte sizes. Statistics, title changes and scheduling
+  do not change them. Unknown legacy identity remains null, not an invented
+  revision. No file hashing/download is performed by manifest reads.
+- Android compares video ID and nonempty revision/checksum, rejects conflicting
+  size/checksum, and reuses verified components separately. Two null revisions
+  are not equality. A refreshed download URL must identify the same component.
+- `GET .../manifest?observe=true` reads without recording a view, advancing
+  sequential rotation or caching the observation. Existing default manifest
+  semantics remain compatible. Android forced refresh/URL renewal uses observe.
+- `next_change_at` is the earliest potential time boundary: active window,
+  video/content expiry, or local midnight for date/daily/weekly rules. It is a
+  conservative re-evaluation boundary, not a promise that the selected video
+  changes then. Manual and per-view changes cannot be predicted; normal opening
+  must still refresh. Redis entries cannot outlive these boundaries.
+- Optional Redis access has bounded connection/read timeouts.
+- Successful creation immediately exposes ID, UUID/public link and QR. Additional
+  videos are sent separately and retain per-file status and retry keys across
+  a page reload in sessionStorage. Files must be reselected after reload.
+- Extra-video POST supports `Idempotency-Key` for one file, 16–64 safe characters.
+  Authorization precedes lookup; a content row lock and unique
+  `(ar_content_id, upload_key)` prevent duplicate publication. Reuse a key only
+  for the same operation. Existing uploads without keys remain supported.
+- Upload UI reports actual XMLHttpRequest bytes for the current request rather
+  than distributing total progress equally across differently sized requests.
+- Device compatibility is global super-admin-only data. SQL selects the latest
+  arcore_check per installation, with ID as tie-breaker. Historical event counts
+  are separate. Support percentage excludes unknown states and exposes its
+  denominator. API filters: app_version, android_version, device_model, days.
+
+## Migration and backfill
+
+`20261203_1000_media_identity` adds nullable AR marker checksum/size and Video
+checksum/upload_key, plus `uq_video_upload_key`. Existing media, IDs, URLs,
+schedules and users are preserved. No startup remote scan is introduced.
+
+After backup and deployment to an authorized environment:
+
+```sh
+alembic upgrade head
+python -m scripts.backfill_media_identity --limit 25
+# Explicitly opt in to bounded remote reads, using the configured company provider:
+python -m scripts.backfill_media_identity --limit 25 --include-yandex
+```
+
+Each invocation examines at most the limit. Missing/unreadable media is not
+deleted. Review skipped IDs before repeating; an early unreadable row can recur
+in later batches. Hash calculation rejects files modified during the read and
+updates only a still-missing hash at the same stored path. Prefer a maintenance
+window for backfill when replacing legacy files in place.
+
+Application rollback: stop new workers, restore the previously accepted image/
+code and restart using the same media/database. Leave additive columns in place
+when possible. A schema downgrade removes only the newly introduced metadata;
+it also removes retry deduplication, so stop uploads first. Never restore the DB
+without its corresponding independently verified media backup.
+
+## Observed verification
+
+- Local Python 3.11 full suite: 635 passed, 13 skipped. PostgreSQL-specific tests
+  are also exercised separately rather than interpreting their skips as passes.
+- Disposable PostgreSQL 18, port 55439: 8 integration tests passed, including
+  queue claims, legacy schedules and DST-aware next-boundary calculation.
+  Upgrade, downgrade to previous revision and re-upgrade completed; current head
+  confirmed as `20261203_1000_media_identity`.
+- Local Android: `testDebugUnitTest lintDebug` passed after integration changes.
+- Vue typecheck/production build and existing five unit tests passed.
+- Real Chrome journey passed against disposable SQLite/storage: create, QR,
+  manifest, additional story, schedule, simulation, unchanged original URL.
+- Lost-response test committed the extra video on the real backend, returned a
+  simulated 503, reloaded the UI and retried. Exactly one AR object and two videos
+  remained. The 360 px overflow found by this test was fixed and rechecked.
+- TLS chain/hostname verification succeeded for `ar.neuroimagen.ru`;
+  certificate validity: 2026-12-01 09:13:10 UTC to 2027-03-01 09:13:09 UTC.
+  DNS resolved to 192.144.12.68. Renewal configuration was not inspected.
+- Local Docker daemon unavailable. CI is required for Docker/backup acceptance.
+- First CI backend passed at `3a849747d18d1b605458134a10b563be42885bc5`:
+  https://github.com/fegerV/ARV/actions/runs/47146428761.
+  First Docker/UI failures were investigated and corrected; Android dependency
+  resolution failed before compilation. These failed runs are not acceptance.
+
+Local logs/screenshots are under `artifacts/integration-*`. Final workflow results
+must be read from the exact PR head, including the signed Android workflow.
+
+## Outstanding gates from the full brief
+
+The work above is not completion of every item in the brief:
+
+- Initial create-request response loss (before receiving ID), and equivalent
+  partial-edit recovery, still need a complete server/client idempotency design.
+- Active-session file leases, bounded generation retention and a free-space
+  preflight remain to be completed and tested under simultaneous update/playback.
+- A slow MockWebServer instrumentation test proving visible changing download
+  progress, and Android tests consuming live PostgreSQL-backed manifests, remain.
+- All requested Android sizes/font scales, real ARCore tracking/floating/audio/
+  recording and 1.0.6 data migration require further acceptance. Existing 1.1.0
+  upgrade automation does not establish 1.0.6 physical upgrade acceptance.
+- Live Yandex OAuth/token renewal, byte ranges and media replacement acceptance
+  have not been performed using an authorized test organization.
+- Remaining admin card/table fields, analytics transition UI and playback/
+  download aggregates, storage management UX and processing retry UX require
+  a requirement-by-requirement review; their completion is not inferred here.
+- Final-SHA green CI, signed APK/AAB, signature/upgrade evidence, Docker restore
+  media hashes and physical checks are required before changing the NO-GO verdict.
+
+## Deployment decision
+
+Keep legacy `/admin` and current production unchanged. On an authorized staging
+environment, take DB/media backups, migrate, start the application and media
+worker, test old QR and new content, exercise ready/active/revoked/expired cases,
+then test offline refresh and restore actual fetched media bytes. Only after the
+outstanding gates and a separate production authorization may rollout proceed.
+
+For TLS diagnostics use DNS lookup, `curl -v https://ar.neuroimagen.ru/api/health`
+and `openssl s_client -connect ar.neuroimagen.ru:443 -servername ar.neuroimagen.ru
+-verify_return_error`. Inspect renewal using the actual deployment's timer/container
+and test renewal in staging before reloading nginx. Do not disable verification.

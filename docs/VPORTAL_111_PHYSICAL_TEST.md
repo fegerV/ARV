@@ -1,5 +1,8 @@
 # V-Portal 1.1.1 — physical acceptance
 
+> 2026-12-03 integration update: see [integration report](INTEGRATION_2026_12_03.md) for the new media migration, manifest/status contracts, observed checks and outstanding gates. Production rollout remains NO-GO; earlier green runs do not certify the integrated PR head. Physical checks are not marked complete.
+
+
 Build: signed release APK from the `app-release-apk` CI artifact,
 `versionName 1.1.1`, `versionCode 8`, same `applicationId` and signing key as
 1.1.0. Record phone model, Android version, ARCore version and build SHA.

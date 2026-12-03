@@ -1,5 +1,8 @@
 # Admin v2 — report of fixes and readiness (2026-11-28)
 
+> 2026-12-03 integration update: see [integration report](INTEGRATION_2026_12_03.md) for the new media migration, manifest/status contracts, observed checks and outstanding gates. Production rollout remains NO-GO; earlier green runs do not certify the integrated PR head. Physical checks are not marked complete.
+
+
 ## Release stabilization acceptance — 2026-12-01
 
 This section supersedes the older CI/readiness observations below. All work is

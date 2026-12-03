@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Integration candidate (2026-12-03)
+
+- Integrate V-Portal 1.1.1 acceptance with main/PR #126; retain legacy admin.
+- Refresh saved ready/active stories with bounded network fallback and verified
+  per-component media identity; preserve manifest v1 and existing public IDs.
+- Persist media hashes/sizes with an additive migration and explicit bounded backfill.
+- Add read-only manifest observations, schedule recheck boundaries and bounded Redis IO.
+- Recover extra-video uploads across reloads using scoped idempotency keys and per-file state.
+- Aggregate latest ARCore installation states in SQL with explicit global access control.
+- See `docs/INTEGRATION_2026_12_03.md` for evidence and outstanding release gates.
+
 ### Последние блокирующие ошибки (2026-12-01)
 
 - `QrScannerActivity`: `@androidx.annotation.OptIn(ExperimentalGetImage)` на методе
