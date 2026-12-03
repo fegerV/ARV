@@ -58,6 +58,9 @@ class ARContent(Base):
     
     # Order and customer information
     order_number = Column(String(50), nullable=False)
+    # Client-supplied key: one AR object per (company, key) so a retried create
+    # after a lost response returns the existing object instead of duplicating.
+    creation_key = Column(String(64), nullable=True)
     customer_name = Column(String(255), nullable=True)
     customer_phone = Column(String(50), nullable=True)
     customer_email = Column(String(255), nullable=True)
@@ -100,6 +103,7 @@ class ARContent(Base):
         Index('ix_ar_content_created_at', 'created_at'),
         Index('ix_ar_content_status', 'status'),
         Index('ix_ar_content_active_video_id', 'active_video_id'),
+        Index('uq_ar_content_company_creation_key', 'company_id', 'creation_key', unique=True),
         CheckConstraint('duration_years >= 1', name='check_duration_years'),
         CheckConstraint('views_count >= 0', name='check_views_count_non_negative'),
         CheckConstraint(

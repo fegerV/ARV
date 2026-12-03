@@ -91,6 +91,28 @@ const created = ref<CreatedResult | null>(null)
 type PendingVideo = { file?: File; name: string; size: number; key: string; state: 'pending' | 'uploading' | 'done' | 'failed' }
 const remaining = ref<PendingVideo[]>([])
 const UPLOAD_JOURNAL = 'admin-v2-pending-videos'
+// The key must exist before the request is sent: if the response is lost we
+// retry with the same key and the server returns the object it already made.
+const CREATE_KEY = 'admin-v2-create-key'
+
+function createFingerprint(): string {
+  return [
+    form.company_id, form.project_id, form.customer_name.trim(), form.duration_years,
+    photo.value?.name, photo.value?.size,
+    ...videos.value.map((file) => `${file.name}:${file.size}`),
+  ].join('|')
+}
+
+function createKeyFor(fingerprint: string): string {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CREATE_KEY) || 'null') as
+      { key?: string; fingerprint?: string } | null
+    if (saved?.key && saved.fingerprint === fingerprint) return saved.key
+  } catch { /* private mode */ }
+  const key = crypto.randomUUID()
+  try { sessionStorage.setItem(CREATE_KEY, JSON.stringify({ key, fingerprint })) } catch { /* private mode */ }
+  return key
+}
 function persistUpload() {
   try { sessionStorage.setItem(UPLOAD_JOURNAL, JSON.stringify({ created: created.value,
     remaining: remaining.value.map(({ file, ...item }) => item) })) } catch { /* private mode */ }
@@ -391,7 +413,10 @@ async function submit() {
         'POST',
         data,
         onUploadProgress,
+        undefined,
+        createKeyFor(createFingerprint()),
       )
+      try { sessionStorage.removeItem(CREATE_KEY) } catch { /* private mode */ }
       uploadDone.value += 1
       progress.value = 0
 
@@ -419,6 +444,7 @@ function startAnother() {
   if (saving.value) return
   remaining.value = []
   sessionStorage.removeItem(UPLOAD_JOURNAL)
+  try { sessionStorage.removeItem(CREATE_KEY) } catch { /* private mode */ }
   created.value = null
   photo.value = null
   videos.value = []

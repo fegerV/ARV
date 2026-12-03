@@ -160,6 +160,63 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_retried_create_with_same_key_returns_the_same_object(qa_env, monkeypatch):
+    """A lost create response must not produce a second AR object."""
+    factory, _ = qa_env
+
+    async def fake_thumbnail(*args, **kwargs):
+        return {"status": "ready", "thumbnail_url": "/p.webp", "thumbnail_path": "/p_thumb.webp"}
+
+    monkeypatch.setattr(media_queue.thumbnail_service, "generate_video_thumbnail", fake_thumbnail)
+
+    photo = (Path(__file__).resolve().parents[2] / "test_data" / "valid_test_image.png").read_bytes()
+    video = (Path(__file__).resolve().parents[2] / "test_data" / "test_video.mp4").read_bytes()
+    key = "create-retry-0123456789abcdef"
+
+    def files():
+        return {
+            "photo_file": ("marker.png", photo, "image/png"),
+            "video_file": ("story.mp4", video, "video/mp4"),
+        }
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        first = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": key},
+        )
+        assert first.status_code in (200, 201), first.text
+
+        second = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": key},
+        )
+        assert second.status_code in (200, 201), second.text
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["unique_id"] == first.json()["unique_id"]
+        assert second.json()["public_link"] == first.json()["public_link"]
+
+        rejected = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": "too-short"},
+        )
+        assert rejected.status_code == 400, rejected.text
+
+    async with factory() as session:
+        contents = (await session.execute(select(ARContent))).scalars().all()
+        assert len(contents) == 1
+        assert contents[0].creation_key == key
+        videos = (await session.execute(select(Video))).scalars().all()
+        assert len(videos) == 1
+
+
+@pytest.mark.asyncio
 async def test_recovery_drains_more_than_one_batch_and_stuck_processing(qa_env, monkeypatch):
     factory, tmp_path = qa_env
 

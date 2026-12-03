@@ -469,6 +469,41 @@ async def list_ar_content(
 
 
 # Внутренняя функция для создания AR-контента
+async def _find_created(db: AsyncSession, company_id: int, creation_key: str) -> "ARContent | None":
+    """Look up an object created by an earlier attempt with the same key."""
+    result = await db.execute(
+        select(ARContent).where(
+            ARContent.company_id == company_id,
+            ARContent.creation_key == creation_key,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+def _create_response(ar_content: "ARContent") -> "ARContentCreateResponse":
+    """Same shape as a fresh create, so the client cannot tell them apart."""
+    return ARContentCreateResponse(
+        id=ar_content.id,
+        order_number=ar_content.order_number,
+        unique_id=str(ar_content.unique_id),
+        public_link=build_unique_link(ar_content.unique_id),
+        qr_code_url=ar_content.qr_code_url or "",
+        photo_url=ar_content.photo_url or "",
+        video_url=ar_content.video_url or "",
+        photo_analysis=None,
+    )
+
+
+def _read_creation_key(request: Request) -> str | None:
+    """Optional Idempotency-Key for create; same alphabet as the video upload key."""
+    key = request.headers.get("Idempotency-Key")
+    if not key:
+        return None
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{16,64}", key):
+        raise HTTPException(status_code=400, detail="Idempotency-Key must be 16-64 safe characters")
+    return key
+
+
 async def _create_ar_content(
     company_id: int,
     project_id: int,
@@ -481,10 +516,19 @@ async def _create_ar_content(
     db: AsyncSession,
     auto_enhance: bool = True,
     background_tasks: Optional["BackgroundTasks"] = None,
+    creation_key: str | None = None,
 ):
     """Внутренняя функция для создания AR-контента"""
     t0 = time.perf_counter()
     logger.info("ar_content_create_start", company_id=company_id, project_id=project_id)
+
+    # A retried create (lost response, reload, double click) must return the
+    # object the first attempt created instead of making a second one.
+    if creation_key:
+        existing = await _find_created(db, company_id, creation_key)
+        if existing is not None:
+            logger.info("ar_content_create_replayed", ar_content_id=existing.id)
+            return _create_response(existing)
 
     created_files: list[str] = []
     success = False
@@ -681,6 +725,7 @@ async def _create_ar_content(
             video_url=video_url,
             qr_code_path=db_qr_path,
             qr_code_url=qr_code_url,
+            creation_key=creation_key,
             status="pending"
         )
         
@@ -691,10 +736,20 @@ async def _create_ar_content(
                 break
             except IntegrityError:
                 await db.rollback()
+                # A concurrent retry with the same key won the race: return
+                # that object. Our own files are removed by the finally block.
+                if creation_key:
+                    existing = await _find_created(db, company_id, creation_key)
+                    if existing is not None:
+                        logger.info("ar_content_create_race_replayed", ar_content_id=existing.id)
+                        return _create_response(existing)
                 if attempt == 2:
                     raise
                 order_number = await generate_order_number(project_id, db)
                 ar_content.order_number = order_number
+                # rollback() expunged the pending instance; re-add it so the
+                # retry actually inserts instead of committing an empty unit.
+                db.add(ar_content)
         await db.refresh(ar_content)
         
         # Generate thumbnail (use enhanced image path when auto-enhance was applied)
@@ -1063,6 +1118,7 @@ async def create_ar_content(
         auto_enhance=auto_enhance,
         db=db,
         background_tasks=background_tasks,
+        creation_key=_read_creation_key(request),
     )
 
 
@@ -1192,6 +1248,7 @@ async def create_ar_content_hierarchical(
             auto_enhance=bool(data.get("auto_enhance")),
             db=db,
             background_tasks=background_tasks,
+            creation_key=_read_creation_key(request),
         )
     except HTTPException:
         raise
