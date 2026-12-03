@@ -182,8 +182,15 @@ jobs:
             if curl -fsS http://127.0.0.1:8001/api/health > /dev/null; then break; fi
             sleep 1
           done
-          docker exec arv-ci-upgrade alembic current | grep 20261203_1000_media_identity
-          docker exec arv-ci-upgrade alembic heads | grep 20261203_1000_media_identity
+          # Assert the upgraded database is exactly at the single migration head
+          # defined by this build, instead of a hardcoded revision: a new
+          # additive migration must not turn a real upgrade into a red build.
+          HEADS=$(docker exec arv-ci-upgrade alembic heads | awk 'NF {print $1}')
+          test "$(printf '%s\n' "$HEADS" | grep -c .)" -eq 1
+          CURRENT=$(docker exec arv-ci-upgrade alembic current | awk 'NF {print $1; exit}')
+          echo "alembic current=$CURRENT head=$HEADS"
+          test "$CURRENT" = "$HEADS"
+          docker exec arv-ci-upgrade alembic current | grep -q '(head)'
           docker exec -e PGPASSWORD=postgres arv-ci psql -U postgres -h host.docker.internal -d vertex_ar_upgrade -Atc \
             "SELECT count(*) FROM pg_indexes WHERE indexname='uq_media_jobs_live'" | grep -qx 1
 
