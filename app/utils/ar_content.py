@@ -340,13 +340,23 @@ async def save_uploaded_file(
     if isinstance(provider, YandexDiskStorageProvider) and relative_storage_path:
         # Read full file into bytes and upload
         content = await upload_file.read()
+        import hashlib
+        upload_file.media_checksum = hashlib.sha256(content).hexdigest()
+        upload_file.media_size_bytes = len(content)
         return await provider.save_file_bytes(content, relative_storage_path)
 
     # Local storage — original behaviour
+    import hashlib
+    digest = hashlib.sha256()
+    size = 0
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     async with aiofiles.open(destination_path, "wb") as f:
         while chunk := await upload_file.read(1024 * 1024):
             await f.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    upload_file.media_checksum = digest.hexdigest()
+    upload_file.media_size_bytes = size
     return None
 
 

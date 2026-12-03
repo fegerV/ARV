@@ -119,6 +119,18 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
         manifest = await client.get(f"/api/viewer/ar/{payload['public_link'].split('/')[-1]}/manifest")
         assert manifest.status_code == 200, manifest.text
         assert manifest.json()["manifest_version"] == "1"
+        import hashlib
+        assert manifest.json()["marker_checksum"] == hashlib.sha256(photo).hexdigest()
+        assert manifest.json()["video"]["video_checksum"] == hashlib.sha256(video).hexdigest()
+        assert manifest.json()["next_change_at"]
+        key = str(uuid4())
+        first_upload = await client.post(f"/api/videos/ar-content/{payload['id']}/videos",
+            files={"videos": ("extra.mp4", video, "video/mp4")}, headers={"Idempotency-Key": key})
+        assert first_upload.status_code == 200, first_upload.text
+        repeated = await client.post(f"/api/videos/ar-content/{payload['id']}/videos",
+            files={"videos": ("extra.mp4", video, "video/mp4")}, headers={"Idempotency-Key": key})
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["videos"][0]["id"] == first_upload.json()["videos"][0]["id"]
 
     async with factory() as session:
         content = await session.get(ARContent, payload["id"])

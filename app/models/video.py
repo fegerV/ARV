@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -18,6 +18,7 @@ class Video(Base):
 
     __table_args__ = (
         Index("ix_videos_ar_content_id", "ar_content_id"),
+        UniqueConstraint("ar_content_id", "upload_key", name="uq_video_upload_key"),
     )
 
     id = Column(Integer, primary_key=True)
@@ -35,6 +36,8 @@ class Video(Base):
     width = Column(Integer)
     height = Column(Integer)
     size_bytes = Column(BigInteger)  # BigInteger supports files > 2 GB
+    checksum = Column(String(64), nullable=True)
+    upload_key = Column(String(64), nullable=True)
     mime_type = Column(String(100))
 
     # Status

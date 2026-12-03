@@ -22,7 +22,7 @@ from app.models.analytics_event import AnalyticsEvent
 from app.models.company import Company
 from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, ViewerManifestVideo
 from app.services.manifest_cache import get_manifest, set_manifest, invalidate_manifest
-from app.services.video_scheduler import get_active_video, update_rotation_state
+from app.services.video_scheduler import get_active_video, update_rotation_state, next_playback_boundary
 from app.utils.ar_content import build_public_url
 from app.core.storage_providers import get_provider_for_company
 
@@ -581,6 +581,7 @@ async def get_viewer_manifest(
     unique_id: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    observe: bool = False,
 ):
     """Get viewer manifest for Android ARCore app.
 
@@ -598,7 +599,7 @@ async def get_viewer_manifest(
         raise HTTPException(status_code=400, detail="Invalid unique_id format")
 
     # ── Try Redis cache first (views counting is best-effort anyway) ──
-    cached = await _get_cached_manifest(unique_id)
+    cached = None if observe else await _get_cached_manifest(unique_id)
     if cached:
         # Record view asynchronously even on cache hit
         try:
@@ -615,6 +616,8 @@ async def get_viewer_manifest(
         )
 
     try:
+        if observe:
+            return await _build_manifest(unique_id, request, db, observe=True)
         return await _build_manifest(unique_id, request, db)
     except HTTPException:
         raise
@@ -638,6 +641,7 @@ async def _build_manifest(
     unique_id: str,
     request: Request,
     db: AsyncSession,
+    observe: bool = False,
 ) -> JSONResponse:
     """Core manifest builder extracted for clean error handling."""
     stmt = select(ARContent).where(ARContent.unique_id == unique_id)
@@ -681,7 +685,7 @@ async def _build_manifest(
     schedule_id = video_result.get("schedule_id")
     expires_in = video_result.get("expires_in")
 
-    if source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic"):
+    if not observe and source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic"):
         await update_rotation_state(ar_content, db)
         # The cached manifest still holds the pre-advance video; drop it so the
         # next request cannot replay a stale history step.
@@ -749,14 +753,11 @@ async def _build_manifest(
 
     # Read all offline metadata before the commit below expires ORM instances.
     video_size_bytes = getattr(video, "size_bytes", None)
-    video_revision = (
-        video.updated_at.isoformat()
-        if getattr(video, "updated_at", None) is not None else None
-    )
-    marker_revision = (
-        ar_content.updated_at.isoformat()
-        if getattr(ar_content, "updated_at", None) is not None else None
-    )
+    # Missing hashes remain null until ingestion/backfill establishes byte identity.
+    # Counters, filenames, schedules and signed URLs are not file versions.
+    video_revision = getattr(video, "checksum", None)
+    marker_revision = getattr(ar_content, "marker_checksum", None)
+    marker_size_bytes = getattr(ar_content, "marker_size_bytes", None)
     video_subscription_end = getattr(video, "subscription_end", None)
     offline_until = expiry_date
     if video_subscription_end is not None:
@@ -764,10 +765,12 @@ async def _build_manifest(
         if candidate < offline_until:
             offline_until = candidate
     offline_valid_until = offline_until.isoformat() if hasattr(offline_until, "isoformat") else str(offline_until)
+    next_change_at = await next_playback_boundary(ar_content_id, db, expiry_date)
 
     # ── Increment views & create analytics session (best-effort) ─────
     # MUST happen after all ORM attribute reads above.
-    await _record_view(ar_content, request, db)
+    if not observe:
+        await _record_view(ar_content, request, db)
 
     # ── Assemble response (uses only plain Python values) ────────────
     video_payload = ViewerManifestVideo(
@@ -785,7 +788,7 @@ async def _build_manifest(
         selected_at=datetime.now(timezone.utc).isoformat(),
         video_revision=video_revision,
         video_size_bytes=video_size_bytes,
-        video_checksum=None,  # checksums are produced by the storage provider
+        video_checksum=video_revision,
     )
     response = ViewerManifestResponse(
         manifest_version=VIEWER_MANIFEST_VERSION,
@@ -797,9 +800,9 @@ async def _build_manifest(
         expires_at=expires_at_str,
         status=ar_status,
         marker_revision=marker_revision,
-        marker_size_bytes=None,
-        marker_checksum=None,
-        next_change_at=None,
+        marker_size_bytes=marker_size_bytes,
+        marker_checksum=marker_revision,
+        next_change_at=next_change_at.isoformat() if next_change_at else None,
         offline_valid_until=offline_valid_until,
     )
     payload = response.model_dump(mode="json")
@@ -808,7 +811,7 @@ async def _build_manifest(
     # A rotation advance changes the next response. Caching this one would
     # replay the old step and make sequential/cyclic rotation stall.
     rotates = source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic")
-    if not rotates:
+    if not rotates and not observe:
         await _set_cached_manifest(unique_id, payload)
 
     logger.info(

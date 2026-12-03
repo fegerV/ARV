@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, Index, CheckConstraint, DateTime
+from sqlalchemy import Column, Integer, BigInteger, String, ForeignKey, Index, CheckConstraint, DateTime
 from sqlalchemy import JSON, TypeDecorator
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PG_UUID
 from sqlalchemy.orm import relationship
@@ -83,6 +83,8 @@ class ARContent(Base):
     qr_code_url = Column(String(500), nullable=True)
     # AR marker fields
     marker_path = Column(String(500), nullable=True)
+    marker_checksum = Column(String(64), nullable=True)
+    marker_size_bytes = Column(BigInteger, nullable=True)
     marker_url = Column(String(500), nullable=True)
     marker_status = Column(String(50), default="pending", nullable=True)  # Status of marker generation
     marker_metadata = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)  # Additional marker metadata

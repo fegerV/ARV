@@ -2,6 +2,7 @@
 AR Content API routes with Company → Project → AR Content hierarchy.
 """
 from uuid import uuid4, UUID
+import asyncio
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, BackgroundTasks, Request
@@ -81,6 +82,8 @@ def analyze_marker_image(content: ARContent, photo_path: Path, stored_path: str,
         metadata["quality_issue_reason"] = reason
 
     content.marker_path = stored_path
+    from app.services.media_identity import fingerprint
+    content.marker_checksum, content.marker_size_bytes = fingerprint(photo_path)
     content.marker_url = photo_url
     content.marker_status = status
     content.marker_metadata = metadata
@@ -733,6 +736,8 @@ async def _create_ar_content(
             video_path=db_video_path,
             video_url=video_url,
             preview_url=video_url,
+            checksum=getattr(video_file, "media_checksum", None),
+            size_bytes=getattr(video_file, "media_size_bytes", None),
             is_active=True,
             status="uploaded"
         )
@@ -791,6 +796,8 @@ async def _create_ar_content(
                 marker_metadata["quality_issue_reason"] = quality_issue_reason
             
             ar_content.marker_path = db_photo_path
+            from app.services.media_identity import fingerprint
+            ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(fingerprint, photo_path)
             ar_content.marker_url = photo_url_val
             ar_content.marker_status = marker_status  # "ready" or "low_quality"
             ar_content.marker_metadata = marker_metadata
@@ -919,7 +926,6 @@ async def _create_ar_content(
                 try:
                     p = Path(path)
                     if p.is_dir():
-                        import asyncio
                         await asyncio.to_thread(shutil.rmtree, p, ignore_errors=True)
                     elif p.exists():
                         p.unlink(missing_ok=True)
@@ -1432,6 +1438,8 @@ async def update_ar_content_photo(
     # Update database
     ar_content.photo_path = str(photo_path)
     ar_content.photo_url = photo_url_val
+    from app.services.media_identity import fingerprint
+    ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(fingerprint, photo_path)
 
     # (Best-effort) regenerate thumbnail
     try:
@@ -1527,6 +1535,8 @@ async def update_ar_content_video(
     active_video = ar_content.active_video
     if active_video:
         active_video.video_path = str(video_path)
+        active_video.checksum = getattr(video, "media_checksum", None)
+        active_video.size_bytes = getattr(video, "media_size_bytes", None)
         active_video.video_url = video_url_val
         active_video.filename = video_filename
         active_video.preview_url = video_url_val

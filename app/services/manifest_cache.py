@@ -8,6 +8,7 @@ until the TTL expires.
 """
 
 import json as _json
+from datetime import datetime, timezone
 from typing import Any
 
 import structlog
@@ -29,7 +30,15 @@ async def get_manifest(unique_id: str) -> dict[str, Any] | None:
     try:
         raw = await redis_client.get(manifest_key(unique_id))
         if raw:
-            return _json.loads(raw)
+            payload = _json.loads(raw)
+            for field in ("next_change_at", "offline_valid_until", "expires_at"):
+                if payload.get(field):
+                    boundary = datetime.fromisoformat(payload[field].replace("Z", "+00:00"))
+                    if boundary.tzinfo is None:
+                        boundary = boundary.replace(tzinfo=timezone.utc)
+                    if boundary <= datetime.now(timezone.utc):
+                        return None
+            return payload
     except Exception:
         # Redis is optional for manifest reads; fall through to the database.
         pass
