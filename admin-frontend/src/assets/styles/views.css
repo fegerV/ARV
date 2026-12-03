@@ -125,6 +125,9 @@
 .compat-lists h3 { margin: 0 0 8px; font-size: 12px; }
 .compat-lists p { margin: 0 0 5px; color: var(--muted); font-size: 11px; }
 .creation-success { max-width: 820px; margin: 0 auto; }
+.creation-success-body > * { min-width: 0; }
+.creation-actions .link-row code { min-width: 0; flex: 1; }
+.creation-success input[type="file"] { max-width: 100%; }
 .creation-success-body { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 22px; align-items: start; }
 .creation-qr { display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff; color: var(--muted); font-size: 11px; }
 .creation-qr img { width: 100%; max-width: 190px; }

@@ -119,3 +119,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+
+# Browser acceptance reports are local artifacts.
+admin-frontend/playwright-report/
+admin-frontend/test-results/
