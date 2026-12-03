@@ -228,6 +228,61 @@ and `bash scripts/run_tests.sh tests/test_ar_content_api.py` (13 passing). The
 two existing Playwright journey specs still cannot complete locally because
 this Python environment has no `cv2` and no `ffprobe`; both are CI-only.
 
+## How media previews are produced and stored
+
+Verified on a disposable backend with real uploads; this is the intended
+pipeline, not a design proposal.
+
+**Marker / portrait**
+
+- The original is saved under `STORAGE_BASE_PATH` as
+  `<project-slug>/<order-folder>/photo.png` (on the QA server the base path is
+  `storage/content`, in production it is the mounted storage root).
+- `ThumbnailService.generate_image_thumbnail()` writes three proportional WebP
+  files **into the same order folder**: `thumbnail_small.webp` (150×112),
+  `thumbnail.webp` (320×240, the main one stored in `ar_content.thumbnail_url`)
+  and `thumbnail_large.webp` (640×480). Nothing is cropped server-side.
+- `build_public_url()` maps an absolute file path to
+  `/storage/<relative-path>`; FastAPI mounts `/storage` from
+  `STORAGE_BASE_PATH` in `app/main.py`. Regenerating media or replacing a photo
+  regenerates all three files and updates `thumbnail_url`.
+- The QR PNG is `qr_code.png` in the same folder (`generate_qr_code()`), with
+  the printable label baked in. The SVG variant is generated on demand by
+  `/api/ar-content/{id}/qr-code.svg`. The QR encodes the permanent `/view/{uuid}`
+  link, so replacing media never changes it.
+
+**Video**
+
+- Uploading a video enqueues a `MediaJob` (`enqueue_thumbnail`). The worker runs
+  `ThumbnailService.generate_video_thumbnail()`: ffmpeg extracts a frame at
+  1 s, then three WebP sizes are written to
+  `STORAGE_BASE_PATH/thumbnails/video_<id>_thumb_{small,medium,large}.webp`
+  and served from `/storage/thumbnails/...`. `Video.preview_url` and
+  `Video.thumbnail_path` are set from the medium variant; the job is idempotent
+  and `force=True` regeneration does not start a competing ffmpeg process.
+- `preview_url` must stay **NULL until that job succeeds**. The admin and
+  Manifest v1 both treat it as an image URL; writing the `.mp4` URL there (the
+  old behaviour on create, extra-video upload and replacement) produced broken
+  images and an invalid manifest thumbnail. Fixed in
+  `ar_content.py`/`videos.py`; `tests/integration/test_create_upload_http.py`
+  now pins the empty state before the worker runs.
+- ffmpeg/ffprobe are required for these frames. If they are missing, the job
+  fails, the video status becomes `failed`, but the video remains playable and
+  the UI shows its icon fallback instead of a broken image.
+
+**Where the admin shows what**
+
+| Screen | Source |
+| --- | --- |
+| Dashboard, content list/table, analytics, hero | `thumbnail_url || photo_url` |
+| AR marker panel | `marker_url || photo_url` |
+| Video library and video rows | `preview_url || icon` |
+| Links panel | `qr_code_url` (PNG) + `/api/ar-content/{id}/qr-code.svg` |
+| Creation form | `URL.createObjectURL(file)`, revoked on change/unmount |
+
+A failed image load (deleted file, stale URL) now swaps in a neutral SVG
+placeholder via `onPreviewError` instead of the browser's broken-image glyph.
+
 ## Outstanding gates from the full brief
 
 The work above is not completion of every item in the brief:
