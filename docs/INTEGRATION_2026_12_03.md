@@ -112,26 +112,77 @@ without its corresponding independently verified media backup.
 Local logs/screenshots are under `artifacts/integration-*`. Final workflow results
 must be read from the exact PR head, including the signed Android workflow.
 
+## Continuation: offline limits and create idempotency
+
+Three further commits on the same branch, each verified locally before commit:
+
+| Commit | Scope |
+| --- | --- |
+| `88f04d5` | free-space preflight, playback leases, bounded generation retention |
+| `77d5f35` | idempotent AR object creation (server + admin form) |
+| `d226ebb` | Android storage screen and safe cache cleanup |
+
+New contracts:
+
+- `POST /api/companies/{company}/projects/{project}/ar-content` and the
+  hierarchical create route accept an optional `Idempotency-Key`
+  (16–64 characters `[A-Za-z0-9_-]`). A repeated request returns the object the
+  first attempt created — same `id`, `unique_id`, public link and QR — with
+  `photo_analysis: null`. An invalid key is rejected with 400 before any file
+  work. Requests without a key behave exactly as before.
+- Manifest v1 is unchanged by these commits.
+- Migration `20261203_1100_creation_idempotency` adds a nullable
+  `ar_content.creation_key` and the unique index
+  `uq_ar_content_company_creation_key` on `(company_id, creation_key)`.
+  Existing rows keep `NULL`, so they are unaffected.
+
+Verification performed locally on this machine:
+
+- Android `testDebugUnitTest`: 75 tests, 0 failures, including 9 new tests for
+  space shortage, lease protection, legacy-package safety, lease refcounting
+  and storage accounting. `lintDebug` clean.
+- Backend: `tests/test_creation_idempotency.py` (8 tests),
+  `test_ar_content_api`, `test_ar_content_utils`, `test_migrations`,
+  `test_media_queue`, `test_manifest_cache` — 36 tests, 0 failures.
+- Admin v2: `npm run check` clean, 5 unit tests pass, production build succeeds.
+- Not run locally: the HTTP create/upload round trip in
+  `tests/integration/test_create_upload_http.py` (this workstation has no
+  OpenCV), the emulator instrumentation test for visible download progress, and
+  any PostgreSQL-backed Android test. These require CI.
+
+CI state at `a0f4a41` (the head before these commits): Backend, Admin v2,
+Docker smoke, Android (APK) — including signed release APK/AAB and signature
+verification — and the dependency audit passed. The only red job is
+`iOS (Simulator)`, which was cancelled at exactly 15 minutes with no
+`timeout-minutes` in `build-mobile.yml`; the cause is not visible without job
+logs (the API requires authentication). iOS is out of scope for this brief, but
+the workflow conclusion is still red and must be resolved or explicitly waived
+before the branch can be called green.
+
 ## Outstanding gates from the full brief
 
 The work above is not completion of every item in the brief:
 
-- Initial create-request response loss (before receiving ID), and equivalent
-  partial-edit recovery, still need a complete server/client idempotency design.
-- Active-session file leases, bounded generation retention and a free-space
-  preflight remain to be completed and tested under simultaneous update/playback.
+- Initial create-request response loss is now covered by `Idempotency-Key`
+  (`77d5f35`). Partial-edit recovery (photo replacement and additional videos
+  inside an existing object) still has no equivalent key and remains open.
+- ~~Active-session file leases, bounded generation retention and a free-space
+  preflight~~ — implemented in `88f04d5` with unit coverage; the simultaneous
+  update/playback scenario is covered at unit level only, not on a device.
 - A slow MockWebServer instrumentation test proving visible changing download
   progress, and Android tests consuming live PostgreSQL-backed manifests, remain.
+- ~~Storage management UX~~ — a storage screen with sizes and safe cache cleanup
+  exists (`d226ebb`); per-code deletion was already available and now respects
+  a playback lease.
+- Remaining admin card/table fields, analytics transition UI and processing
+  retry UX still require a requirement-by-requirement review.
 - All requested Android sizes/font scales, real ARCore tracking/floating/audio/
   recording and 1.0.6 data migration require further acceptance. Existing 1.1.0
   upgrade automation does not establish 1.0.6 physical upgrade acceptance.
 - Live Yandex OAuth/token renewal, byte ranges and media replacement acceptance
   have not been performed using an authorized test organization.
-- Remaining admin card/table fields, analytics transition UI and playback/
-  download aggregates, storage management UX and processing retry UX require
-  a requirement-by-requirement review; their completion is not inferred here.
-- Final-SHA green CI, signed APK/AAB, signature/upgrade evidence, Docker restore
-  media hashes and physical checks are required before changing the NO-GO verdict.
+- Final-SHA green CI (including the iOS job), Docker restore media hashes and
+  physical checks are required before changing the NO-GO verdict.
 
 ## Deployment decision
 

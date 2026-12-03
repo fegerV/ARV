@@ -13,6 +13,14 @@ All notable changes to this project will be documented in this file.
 - Add read-only manifest observations, schedule recheck boundaries and bounded Redis IO.
 - Recover extra-video uploads across reloads using scoped idempotency keys and per-file state.
 - Aggregate latest ARCore installation states in SQL with explicit global access control.
+- Android: fail before downloading when the volume cannot hold the package,
+  lease the generation being played so cleanup cannot delete it, and collect
+  stale generations on the next preparation.
+- Android: storage screen in My codes with code count, offline and cache sizes,
+  largest stories, and a cache cleanup that never touches saved packages.
+- Create an AR object idempotently: an optional `Idempotency-Key` on both create
+  routes returns the existing object for a retried request; the admin form keeps
+  the key across a reload, so a lost response cannot duplicate content.
 - See `docs/INTEGRATION_2026_12_03.md` for evidence and outstanding release gates.
 
 ### Последние блокирующие ошибки (2026-12-01)

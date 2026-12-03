@@ -74,9 +74,32 @@ when the package is READY, otherwise the existing network/Media3-cache path.
 Both players (AR and floating) use the same source. The Media3 cache remains a
 network acceleration only.
 
+## Storage limits and cleanup
+
+- **Free-space preflight.** Before writing anything, `ensureReady` sums the
+  bytes still missing (declared size minus an existing `.part`) and requires an
+  extra 8 MB reserve. If the volume is too small it fails with `no_space` and
+  the UI shows required/available megabytes. The previously published package
+  is left intact and stays playable.
+- **Playback leases.** `VPortalActivity` acquires a `PlaybackLeases` lease for
+  the generation it plays and releases it in `onDestroy`. Cleanup skips leased
+  generations, so an update triggered while a story is open never removes the
+  files under the player. Leases are in-process only.
+- **Bounded retention.** Leftover generations and staging files are collected
+  at the start of every preparation, so an interrupted download cannot grow the
+  package directory without bound. A legacy package that has no generation yet
+  is never swept before a replacement is published.
+- **Cache vs. content.** `StorageUsageReporter` reports saved codes, offline
+  package bytes and cache bytes separately. "Clear cache" removes only
+  manifest/marker caches; downloaded packages are removed per code by an
+  explicit action that keeps the preview. Media3's `video_cache` is an LRU
+  owned by the player and is reported but never deleted from the UI.
+
 ## Open items (not yet implemented)
 
-- Repository coordinator with per-key `Mutex`, StateFlow and download cancellation.
-- Hilt bindings and `VPortalViewModel` progress states.
-- "My Codes" UI, storage settings and background diagnostics queue.
-- Physical-device verification of the complete airplane-mode journey.
+- Instrumentation test with a slow MockWebServer proving the progress bar is
+  visible and changing during a real download (emulator/CI only).
+- Android tests consuming manifests from a live PostgreSQL backend rather than
+  fixtures.
+- Physical-device verification: real ARCore tracking, floating playback, audio,
+  recording, 1.0.6 upgrade and airplane mode.
