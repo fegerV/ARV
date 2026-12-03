@@ -28,14 +28,21 @@ const companies = useQuery({
   queryFn: () => api<OptionsResponse>('/api/admin-v2/options/companies'),
   staleTime: 300_000,
 })
+// One unscoped request keeps project names available for every row. Scoping the
+// query to the selected company would leave every other row showing "Проект #id".
 const projects = useQuery({
-  queryKey: ['project-options', filters.company_id],
-  queryFn: () => filters.company_id
-    ? api<OptionsResponse>(`/api/admin-v2/options/projects?company_id=${filters.company_id}`)
-    : Promise.resolve({ items: [] }),
-  enabled: computed(() => Boolean(filters.company_id)),
+  queryKey: ['project-options', 'all'],
+  queryFn: () => api<OptionsResponse>('/api/admin-v2/options/projects'),
   staleTime: 300_000,
 })
+const projectOptions = computed(() => (projects.data.value?.items || [])
+  .filter((item) => !filters.company_id || String(item.company_id) === String(filters.company_id)))
+const projectNames = computed(() => new Map(
+  (projects.data.value?.items || []).map((item) => [Number(item.id), item.name]),
+))
+function projectName(id: number): string {
+  return projectNames.value.get(id) || `Проект #${id}`
+}
 watch(() => filters.company_id, () => { if (filters.project_id) setFilter('project_id', '') })
 
 const content = useQuery({
@@ -54,7 +61,7 @@ const activeFilters = computed(() => {
   if (filters.search) output.push({ key: 'search', label: `Поиск: ${filters.search}` })
   if (filters.company_id) output.push({ key: 'company_id', label: companyName(Number(filters.company_id)) })
   if (filters.project_id) {
-    output.push({ key: 'project_id', label: projects.data.value?.items.find((item) => String(item.id) === filters.project_id)?.name || `Проект #${filters.project_id}` })
+    output.push({ key: 'project_id', label: projectName(Number(filters.project_id)) })
   }
   if (filters.status) output.push({ key: 'status', label: `Статус: ${filters.status}` })
   return output
@@ -110,7 +117,7 @@ function expiry(item: ARContent): string {
       </select>
       <select :value="filters.project_id" :disabled="!filters.company_id" @change="setFilter('project_id', ($event.target as HTMLSelectElement).value)">
         <option value="">Все проекты</option>
-        <option v-for="project in projects.data.value?.items" :key="project.id" :value="project.id">{{ project.name }}</option>
+        <option v-for="project in projectOptions" :key="project.id" :value="project.id">{{ project.name }}</option>
       </select>
       <select :value="filters.status" @change="setFilter('status', ($event.target as HTMLSelectElement).value)">
         <option value="">Все статусы</option>
@@ -177,7 +184,7 @@ function expiry(item: ARContent): string {
                     </span>
                     <span class="cell-copy">
                       <RouterLink :to="`/content/${item.id}`">{{ item.order_number }}</RouterLink>
-                      <span>Проект #{{ item.project_id }}</span>
+                      <span>{{ projectName(item.project_id) }}</span>
                     </span>
                   </div>
                 </td>
@@ -217,7 +224,7 @@ function expiry(item: ARContent): string {
             <div class="content-card-body">
               <div class="content-card-title">
                 <RouterLink :to="`/content/${item.id}`">{{ item.order_number }}</RouterLink>
-                <span>{{ companyName(item.company_id) }} · {{ projects.data.value?.items.find((p) => String(p.id) === String(item.project_id))?.name || `Проект #${item.project_id}` }}</span>
+                <span>{{ companyName(item.company_id) }} · {{ projectName(item.project_id) }}</span>
               </div>
               <div class="content-card-facts">
                 <span><strong>{{ item.customer_name || 'Клиент не указан' }}</strong></span>
