@@ -70,7 +70,12 @@ const saving = ref(false)
 const progress = ref(0)
 const uploadTotal = ref(0)
 const uploadDone = ref(0)
-const aggregateProgress = computed(() => progress.value)
+// Per-file XHR progress resets to 0 between files; the overall figure has to
+// include the uploads that already finished or the bar jumps backwards.
+const aggregateProgress = computed(() => {
+  const total = Math.max(uploadTotal.value, 1)
+  return Math.min(100, Math.round(((uploadDone.value + progress.value / 100) / total) * 100))
+})
 const receivedBytes = ref(0)
 const requestBytes = ref<number | undefined>()
 function onUploadProgress(value: number, received = 0, total?: number) {
@@ -448,6 +453,12 @@ function startAnother() {
   created.value = null
   photo.value = null
   videos.value = []
+  // Customer details belong to the order that was just created; keeping them
+  // would silently copy one buyer's name and contacts onto the next portrait.
+  form.customer_name = ''
+  form.customer_phone = ''
+  form.customer_email = ''
+  form.duration_years = 30
   videoUrls.forEach((url) => URL.revokeObjectURL(url))
   videoUrls.length = 0
   videoChecks.value = []

@@ -103,7 +103,9 @@ async function confirmRemove(item: BackupRecord) {
         empty
         empty-title="Резервных копий пока нет"
       >
-        <button class="button button-primary" @click="run.mutate()"><DatabaseBackup :size="16" /> Создать первую</button>
+        <button class="button button-primary" :disabled="run.isPending.value" @click="run.mutate()">
+          <DatabaseBackup :size="16" /> {{ run.isPending.value ? 'Запускаем…' : 'Создать первую' }}
+        </button>
       </PageState>
       <div v-else-if="history.data.value" class="table-wrap">
         <table class="data-table">
@@ -124,7 +126,7 @@ async function confirmRemove(item: BackupRecord) {
               <td>
                 <div class="table-actions">
                   <a class="icon-button" :href="`/api/backups/${item.id}/download`" aria-label="Скачать"><Download :size="16" /></a>
-                  <button class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(item)"><Trash2 :size="16" /></button>
+                  <button class="icon-button danger-icon" :disabled="remove.isPending.value" aria-label="Удалить" @click="confirmRemove(item)"><Trash2 :size="16" /></button>
                 </div>
               </td>
             </tr>

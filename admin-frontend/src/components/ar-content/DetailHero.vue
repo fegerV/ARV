@@ -51,7 +51,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
           >
             <Archive :size="16" /> В архив
           </button>
-          <button class="button button-danger" @click="emit('remove')"><Trash2 :size="16" /> Удалить</button>
+          <button class="button button-danger" :disabled="busy === 'delete-content'" @click="emit('remove')"><Trash2 :size="16" /> Удалить</button>
         </div>
       </div>
 
