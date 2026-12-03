@@ -2,6 +2,7 @@
 import { Copy, Download, ExternalLink, Fingerprint, Link2, QrCode } from '@lucide/vue'
 
 import { absoluteUrl, copyText } from '@/lib/clipboard'
+import { onPreviewError } from '@/lib/media'
 import type { ARContent } from '@/types'
 
 const props = defineProps<{ content: ARContent }>()
@@ -31,7 +32,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
       </div>
 
       <div class="qr-block">
-        <img v-if="content.qr_code_url" :src="content.qr_code_url" alt="QR-код публичного сценария" />
+        <img v-if="content.qr_code_url" :src="content.qr_code_url" alt="QR-код публичного сценария" @error="onPreviewError" />
         <div v-else class="media-empty"><QrCode :size="30" /></div>
         <span>QR-код ведёт на публичный AR-сценарий</span>
         <div class="qr-downloads">

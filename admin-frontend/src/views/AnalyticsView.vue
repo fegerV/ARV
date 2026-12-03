@@ -12,6 +12,7 @@ import StatCard from '@/components/StatCard.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import { api, query } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import type { AnalyticsData } from '@/types'
 import { useSessionStore } from '@/stores/session'
 
@@ -201,7 +202,7 @@ function exportCsv() {
         <div v-else class="top-content-grid">
           <RouterLink v-for="(item, index) in data.top_content" :key="item.id" :to="`/content/${item.id}`">
             <span class="content-rank">{{ index + 1 }}</span>
-            <span class="content-thumb"><img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" /></span>
+            <span class="content-thumb"><img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" @error="onPreviewError" /></span>
             <span class="content-copy">
               <strong>{{ item.order_number }}</strong>
               <small>{{ item.company_name || `Компания #${item.company_id}` }}</small>

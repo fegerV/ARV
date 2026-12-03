@@ -14,6 +14,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import { api } from '@/lib/api'
 import { formatBytes, formatDate, formatNumber } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import { useSessionStore } from '@/stores/session'
 import type { DashboardData } from '@/types'
 
@@ -169,7 +170,7 @@ const backupTone = computed(() => {
                 <td>
                   <div class="cell-main">
                     <span class="content-thumb">
-                      <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" />
+                      <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" @error="onPreviewError" />
                       <Boxes v-else :size="18" />
                     </span>
                     <span class="cell-copy">

@@ -11,6 +11,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import { useListState } from '@/composables/useListState'
 import { api, query } from '@/lib/api'
 import { formatDate, formatNumber } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import { useSessionStore } from '@/stores/session'
 import type { ARContent, OptionsResponse, Paginated } from '@/types'
 
@@ -179,7 +180,7 @@ function expiry(item: ARContent): string {
                 <td>
                   <div class="cell-main">
                     <span class="content-thumb">
-                      <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" />
+                      <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" @error="onPreviewError" />
                       <Boxes v-else :size="18" />
                     </span>
                     <span class="cell-copy">
@@ -217,7 +218,7 @@ function expiry(item: ARContent): string {
         <div v-else class="content-cards">
           <article v-for="item in content.data.value.items" :key="item.id" class="content-card">
             <RouterLink class="content-card-media" :to="`/content/${item.id}`">
-              <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" />
+              <img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" @error="onPreviewError" />
               <Boxes v-else :size="34" />
               <span class="content-card-status"><StatusBadge :status="item.marker_status === 'low_quality' ? 'low_quality' : item.status" /></span>
             </RouterLink>
