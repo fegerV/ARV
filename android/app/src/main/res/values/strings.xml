@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="saved_save">Сохранить</string>
+    <string name="saved_operation_failed">Не удалось изменить сохранённую историю. Повторите попытку.</string>
+    <string name="record_quality_unavailable">Запись недоступна</string>
     <!-- App Name & Description -->
     <string name="app_name">V-Portal</string>
     <string name="app_tagline">Ожившие изображения в дополненной реальности</string>
@@ -87,9 +90,9 @@
     <!-- AR Controls -->
     <string name="capture_photo">Снимок</string>
     <string name="record_video">Запись</string>
-    <string name="record_quality_hd30">HD 30</string>
-    <string name="record_quality_fhd30">FHD 30</string>
-    <string name="record_quality_fhd60">FHD 60</string>
+    <string name="record_quality_hd30">HD / 30 FPS</string>
+    <string name="record_quality_fhd30">FHD / 30 FPS</string>
+    <string name="record_quality_fhd60">FHD / 60 FPS</string>
     <string name="record_quality_changed">Качество записи: %1$s</string>
     <string name="record_quality_unsupported_fallback">60 fps не поддерживается на этом устройстве. Переключено на %1$s.</string>
     <string name="stop_recording">Стоп</string>
@@ -134,11 +137,11 @@
     <string name="saved_codes_title">Мои коды</string>
     <string name="saved_codes_search">Поиск по названию</string>
     <string name="saved_filter_all">Все</string>
-    <string name="saved_filter_offline">Доступные офлайн</string>
+    <string name="saved_filter_offline">Офлайн</string>
     <string name="saved_filter_favorites">Избранное</string>
     <string name="saved_filter_need_download">Требуют загрузки</string>
     <string name="saved_open">Открыть AR</string>
-    <string name="saved_download">Скачать историю</string>
+    <string name="saved_download">Загрузить</string>
     <string name="saved_update">Обновить</string>
     <string name="saved_rename">Переименовать</string>
     <string name="saved_show_code">Показать код</string>
@@ -147,6 +150,18 @@
     <string name="saved_remove_files">Удалить файлы</string>
     <string name="saved_remove_code">Удалить код</string>
     <string name="saved_empty">Здесь появятся ваши AR-коды</string>
+    <string name="saved_actions">Действия</string>
+    <string name="saved_qr_hint">Покажите этот QR-код, чтобы открыть историю</string>
+    <string name="saved_favorite_remove">Убрать из избранного</string>
+    <string name="saved_empty_scan">Сканировать QR-код</string>
+    <string name="saved_empty_search">Ничего не найдено. Измените запрос или фильтр.</string>
+    <string name="saved_title_fallback">AR-история</string>
+    <string name="saved_preview_cd">Предпросмотр AR-истории</string>
+    <string name="saved_info">Информация</string>
+    <string name="saved_info_no_order">не указан</string>
+    <string name="saved_info_details">Заказ: %1$s · Размер: %2$s</string>
+    <string name="saved_confirm_remove">Это действие нельзя отменить. Продолжить?</string>
+    <string name="saved_subtitle_order">Заказ №%1$s</string>
     <string name="saved_status_ready">Доступен офлайн</string>
     <string name="saved_status_queued">Требуется загрузка</string>
     <string name="saved_status_downloading">Загрузка</string>
@@ -215,7 +230,7 @@ V-Portal / Vertex Art<br/><br/>
 <a href="https://t.me/vertex_art">https://t.me/vertex_art</a><br/><br/>
 <b>Сайт:</b><br/>
 <a href="https://vertex-art.ru">https://vertex-art.ru</a><br/><br/>
-Версия: 1.1.0
+Версия: 1.1.1
 ]]></string>
     <string name="check_ar_core_label">Проверить AR Core</string>
     <string name="order_ar">Заказать AR</string>
@@ -227,6 +242,19 @@ V-Portal / Vertex Art<br/><br/>
 4. Если AR не запускается, нажмите <b>«Проверить AR Core»</b>.
 ]]></string>
     <string name="appbar_scrolling_view_behavior" translatable="false">com.google.android.material.appbar.AppBarLayout$ScrollingViewBehavior</string>
+    <string name="prepare_stage_checking">Проверка сохранённого контента</string>
+    <string name="prepare_stage_manifest">Получение данных истории</string>
+    <string name="prepare_stage_marker">Загрузка изображения-маркера</string>
+    <string name="prepare_stage_video">Загрузка видео</string>
+    <string name="prepare_stage_verifying">Проверка целостности файлов</string>
+    <string name="prepare_stage_ready">Подготовка ARCore</string>
+    <string name="preparing_progress_format">%1$s из %2$s МБ</string>
+    <string name="download_complete">История загружена и готова офлайн</string>
+    <string name="download_cancel">Отменить загрузку</string>
+    <string name="error_action_back">Назад</string>
+    <string name="error_action_my_codes">Мои коды</string>
+    <string name="error_action_home">На главную</string>
+    <string name="error_action_offline">Смотреть офлайн</string>
 </resources>
 
 

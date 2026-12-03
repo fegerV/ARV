@@ -106,7 +106,13 @@ class VPortalViewModel @Inject constructor(
     private fun loadMarkerBitmap(manifest: ViewerManifest) {
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                fetchBitmap(manifest.uniqueId, manifest.markerImageUrl, manifest.markerRevision)
+                fetchBitmap(
+                    uniqueId = manifest.uniqueId,
+                    url = manifest.markerImageUrl,
+                    revision = manifest.markerRevision,
+                    expectedSize = manifest.markerSizeBytes,
+                    expectedChecksum = manifest.markerChecksum,
+                )
             }
             _uiState.value = if (bitmap != null) {
                 UiState.Ready(manifest, bitmap)
@@ -128,22 +134,31 @@ class VPortalViewModel @Inject constructor(
      * 2–3 s, while 1024×682 takes ≈300 ms — the main reason second opens
      * felt as slow as the first.
      */
-    private suspend fun fetchBitmap(uniqueId: String, url: String, revision: String? = null): Bitmap? {
+    private suspend fun fetchBitmap(
+        uniqueId: String,
+        url: String,
+        revision: String? = null,
+        expectedSize: Long? = null,
+        expectedChecksum: String? = null,
+    ): Bitmap? {
         val raw = when {
             url.startsWith("asset://") -> loadBitmapFromAssets(url)
             else -> {
-                // A verified offline marker avoids any network request.
+                // Only a size/checksum-verified marker may bypass the network.
                 val offlineMarker = offlineFileStore.markerFile(uniqueId, revision)
-                if (offlineMarker.exists()) {
+                if (OfflineFileStore.matches(offlineMarker, expectedSize, expectedChecksum)) {
                     BitmapFactory.decodeFile(offlineMarker.absolutePath)?.let { return scaleForArCore(it) }
                 }
                 val absoluteUrl = absoluteMarkerUrl(url)
-                MarkerCache.get(appContext, uniqueId)
+                // Revisions are cache keys: a replaced marker must never be
+                // served from a cache entry created for the previous image.
+                val markerKey = if (revision.isNullOrBlank()) uniqueId else "$uniqueId@$revision"
+                MarkerCache.get(appContext, markerKey)
                     ?: run {
                         val response = viewerApi.downloadImage(absoluteUrl)
                         if (!response.isSuccessful) return null
                         val bytes = response.body()?.bytes() ?: return null
-                        MarkerCache.put(appContext, uniqueId, bytes)
+                        MarkerCache.put(appContext, markerKey, bytes)
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                     }
             }

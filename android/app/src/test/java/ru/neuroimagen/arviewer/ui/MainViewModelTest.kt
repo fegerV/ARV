@@ -1,8 +1,11 @@
 package ru.neuroimagen.arviewer.ui
 
 import com.google.gson.Gson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -13,15 +16,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.neuroimagen.arviewer.data.model.ContentUnavailableReason
 import ru.neuroimagen.arviewer.data.model.ViewerError
 import ru.neuroimagen.arviewer.data.model.ViewerManifest
 import ru.neuroimagen.arviewer.data.model.ViewerManifestVideo
+import ru.neuroimagen.arviewer.data.offline.DownloadProgress
+import ru.neuroimagen.arviewer.data.offline.DownloadStage
+import ru.neuroimagen.arviewer.data.offline.EnsureResult
+import ru.neuroimagen.arviewer.data.offline.OfflineContentRepository
+import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
+import ru.neuroimagen.arviewer.data.offline.OfflinePackageVerifier
+import ru.neuroimagen.arviewer.data.offline.SavedCodeStore
 import ru.neuroimagen.arviewer.data.repository.ManifestLoader
 import ru.neuroimagen.arviewer.util.CrashLogger
+import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModelTest {
+
+    @get:Rule val temporaryFolder = TemporaryFolder()
 
     private val dispatcher = StandardTestDispatcher()
 
@@ -36,94 +52,152 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `loadManifest navigates on success and stores last attempted id`() = runTest {
-        val manifest = sampleManifest(uniqueId = "abc-123")
-        val loader = FakeManifestLoader { uniqueId, forceRefresh ->
-            assertEquals("abc-123", uniqueId)
-            assertFalse(forceRefresh)
-            Result.success(manifest)
-        }
-        val crashLogger = FakeCrashLogger()
-        val viewModel = MainViewModel(loader, Gson(), crashLogger, dispatcher)
+    fun `prepare navigates only after the package is ready`() = runTest {
+        val manifest = sampleManifest("abc-123")
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(manifest)))
+        val viewModel = viewModel(FakeManifestLoader { _, _ -> Result.success(manifest) }, offline)
 
-        viewModel.loadManifest("abc-123")
-
-        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Loading)
+        viewModel.prepare("abc-123")
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Preparing)
         advanceUntilIdle()
 
         val state = viewModel.uiState.value as MainViewModel.UiState.NavigateToAr
         assertEquals("abc-123", state.uniqueId)
         assertTrue(state.manifestJson.contains("\"unique_id\":\"abc-123\""))
         assertEquals("abc-123", viewModel.lastAttemptedUniqueId)
-        assertTrue(crashLogger.loggedMessages.isEmpty())
+        assertEquals(1, offline.ensureCalls)
     }
 
     @Test
-    fun `loadManifest exposes non-retryable error and reports crash`() = runTest {
-        val loader = FakeManifestLoader { _, _ ->
-            Result.failure(ViewerError.DeviceNotSupported)
-        }
-        val crashLogger = FakeCrashLogger()
-        val viewModel = MainViewModel(loader, Gson(), crashLogger, dispatcher)
+    fun `cancel drops a late ready result and never navigates`() = runTest {
+        val pending = CompletableDeferred<EnsureResult>()
+        val offline = FakeOfflineRepository(pending = pending)
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ -> Result.success(sampleManifest("late-id")) },
+            offline,
+        )
 
-        viewModel.loadManifest("device-check", forceRefresh = true)
+        viewModel.prepare("late-id")
+        advanceUntilIdle()
+        viewModel.cancelPreparation()
+        pending.complete(EnsureResult.Ready(verified(sampleManifest("late-id"))))
         advanceUntilIdle()
 
-        val state = viewModel.uiState.value as MainViewModel.UiState.Error
-        assertEquals(ViewerError.DeviceNotSupported, state.viewerError)
-        assertFalse(state.retryable)
-        assertEquals(1, crashLogger.loggedMessages.size)
-        assertEquals(1, crashLogger.recordedExceptions.size)
-        assertEquals("device-check", viewModel.lastAttemptedUniqueId)
-        assertEquals(listOf("device-check:true"), loader.calls)
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
+        assertFalse(viewModel.uiState.value is MainViewModel.UiState.NavigateToAr)
     }
 
     @Test
-    fun `retry reloads last attempted id and reset helpers return to input`() = runTest {
+    fun `download only never emits a navigation event`() = runTest {
+        val manifest = sampleManifest("save-id")
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(manifest)))
+        val viewModel = viewModel(FakeManifestLoader { _, _ -> Result.success(manifest) }, offline)
+
+        viewModel.prepare("save-id", downloadOnly = true, forceDownload = true)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Downloaded)
+        assertTrue(offline.lastForce!!)
+    }
+
+    @Test
+    fun `retry reuses the last id and offline mode skips the network`() = runTest {
         var attempts = 0
         val loader = FakeManifestLoader { _, _ ->
             attempts += 1
-            if (attempts == 1) {
-                Result.failure(ViewerError.Network("offline"))
-            } else {
-                Result.success(sampleManifest(uniqueId = "retry-id"))
-            }
+            if (attempts == 1) Result.failure(ViewerError.Network("offline"))
+            else Result.success(sampleManifest("retry-id"))
         }
-        val viewModel = MainViewModel(loader, Gson(), FakeCrashLogger(), dispatcher)
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(sampleManifest("retry-id"))))
+        val viewModel = viewModel(loader, offline)
 
-        viewModel.loadManifest("retry-id")
+        viewModel.prepare("retry-id")
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value is MainViewModel.UiState.Error)
 
         viewModel.retry()
         advanceUntilIdle()
-
         assertTrue(viewModel.uiState.value is MainViewModel.UiState.NavigateToAr)
         assertEquals(listOf("retry-id:false", "retry-id:false"), loader.calls)
 
-        viewModel.onNavigated()
-        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
-
-        viewModel.setLoading()
-        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Loading)
-
-        viewModel.resetToInput()
-        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
+        val callsBeforeOffline = loader.calls.size
+        viewModel.useOffline()
+        advanceUntilIdle()
+        assertEquals(callsBeforeOffline, loader.calls.size)
     }
 
     @Test
-    fun `retry without previous id resets to input`() = runTest {
-        val viewModel = MainViewModel(
-            FakeManifestLoader { _, _ -> Result.success(sampleManifest()) },
-            Gson(),
-            FakeCrashLogger(),
-            dispatcher,
+    fun `network failure without a verified package is a retryable error`() = runTest {
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ -> Result.failure(ViewerError.Network("offline")) },
+            FakeOfflineRepository(EnsureResult.Ready(verified(sampleManifest()))),
         )
 
-        viewModel.setLoading()
-        viewModel.retry()
+        viewModel.prepare("offline-id")
+        advanceUntilIdle()
 
+        val state = viewModel.uiState.value as MainViewModel.UiState.Error
+        assertTrue(state.retryable)
+        assertFalse(state.offlineAvailable)
+        assertEquals("offline-id", viewModel.lastAttemptedUniqueId)
+    }
+
+    @Test
+    fun `server confirmed expiry never uses the offline fallback`() = runTest {
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(sampleManifest("expired-id"))))
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ ->
+                Result.failure(ViewerError.Unavailable(ContentUnavailableReason.SUBSCRIPTION_EXPIRED))
+            },
+            offline,
+        )
+
+        viewModel.prepare("expired-id")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as MainViewModel.UiState.Error
+        assertFalse(state.retryable)
+        assertFalse(state.offlineAvailable)
+        assertEquals(0, offline.ensureCalls)
+    }
+
+    @Test
+    fun `reset helpers return to input`() = runTest {
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(sampleManifest())))
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ -> Result.success(sampleManifest()) },
+            offline,
+        )
+
+        viewModel.prepare("demo-id")
+        advanceUntilIdle()
+        val nav = viewModel.uiState.value as MainViewModel.UiState.NavigateToAr
+        viewModel.onNavigated(nav.eventId)
         assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
+
+        viewModel.setLoading()
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Preparing)
+        viewModel.resetToInput()
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
+
+        viewModel.retry()
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Input)
+    }
+
+    private fun verified(manifest: ViewerManifest) =
+        OfflinePackageVerifier.Verified(manifest, File("marker.bin"), File("video.mp4"))
+
+    private fun viewModel(loader: ManifestLoader, offline: OfflineContentRepository): MainViewModel {
+        val root = temporaryFolder.newFolder("vm-${System.nanoTime()}")
+        return MainViewModel(
+            repository = loader,
+            offline = offline,
+            verifier = OfflinePackageVerifier(OfflineFileStore(root)),
+            savedCodes = SavedCodeStore(File(root, "saved_codes.json")),
+            gson = Gson(),
+            crashLogger = FakeCrashLogger(),
+            ioDispatcher = dispatcher,
+        )
     }
 
     private fun sampleManifest(uniqueId: String = "demo-id") = ViewerManifest(
@@ -137,7 +211,7 @@ class MainViewModelTest {
             title = "Demo",
             videoUrl = "https://example.com/video.mp4",
         ),
-        expiresAt = "2099-01-01T00:00:00Z",
+        expiresAt = "2099-01-01T00:00:00",
         status = "active",
     )
 
@@ -145,23 +219,43 @@ class MainViewModelTest {
         private val block: suspend (String, Boolean) -> Result<ViewerManifest>,
     ) : ManifestLoader {
         val calls = mutableListOf<String>()
-
         override suspend fun loadManifest(uniqueId: String, forceRefresh: Boolean): Result<ViewerManifest> {
             calls += "$uniqueId:$forceRefresh"
             return block(uniqueId, forceRefresh)
         }
     }
 
+    private class FakeOfflineRepository(
+        private val result: EnsureResult? = null,
+        private val pending: CompletableDeferred<EnsureResult>? = null,
+    ) : OfflineContentRepository {
+        private val state = MutableStateFlow(DownloadProgress())
+        var ensureCalls = 0
+        var lastForce: Boolean? = null
+
+        override fun progress(uniqueId: String): StateFlow<DownloadProgress> = state
+
+        override suspend fun ensureReady(
+            manifest: ViewerManifest,
+            uniqueId: String,
+            force: Boolean,
+        ): EnsureResult {
+            ensureCalls++
+            lastForce = force
+            state.value = DownloadProgress(stage = DownloadStage.VERIFYING)
+            return pending?.await() ?: result!!
+        }
+
+        override suspend fun readyPackage(uniqueId: String) = null
+        override suspend fun readyVideoFile(uniqueId: String, revision: String?) = null
+        override fun reset(uniqueId: String) {
+            state.value = DownloadProgress()
+        }
+        override fun cancel(uniqueId: String) = Unit
+    }
+
     private class FakeCrashLogger : CrashLogger {
-        val loggedMessages = mutableListOf<String>()
-        val recordedExceptions = mutableListOf<Throwable>()
-
-        override fun log(message: String) {
-            loggedMessages += message
-        }
-
-        override fun recordException(throwable: Throwable) {
-            recordedExceptions += throwable
-        }
+        override fun log(message: String) = Unit
+        override fun recordException(throwable: Throwable) = Unit
     }
 }

@@ -3,10 +3,6 @@ package ru.neuroimagen.arviewer.data.repository
 import android.content.Context
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import ru.neuroimagen.arviewer.data.api.ViewerApi
 import ru.neuroimagen.arviewer.data.cache.ManifestCache
@@ -18,51 +14,19 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Repository for viewer API: check content, load manifest, fetch next active video.
- *
- * Uses a **cache-first** strategy: if a cached manifest exists, it is returned
- * immediately while a background refresh updates the cache for next time.
- * This avoids a 2+ second network roundtrip (check + manifest + YD URL resolve)
- * on repeated opens of the same AR content, since the video and marker are
- * already in their own stable caches keyed by [ViewerManifest.uniqueId].
- */
+/** Network manifest loader; verified persistent packages are selected by MainViewModel. */
 @Singleton
 class ViewerRepository @Inject constructor(
     private val api: ViewerApi,
     @ApplicationContext private val context: Context,
 ) : ManifestLoader {
 
-    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Loads manifest with cache-first strategy (unless [forceRefresh]):
-     *
-     * 1. If [forceRefresh] or no cache: full network fetch, then store in cache.
-     * 2. If a cached manifest exists and not expired → return it and refresh in background.
-     * 3. On network failure without cache → propagate error.
-     *
-     * Use [forceRefresh] = true when user just scanned a new QR so the correct content loads.
-     *
-     * @return Result with [ViewerManifest] on success, or [ViewerError] on failure.
-     */
     override suspend fun loadManifest(uniqueId: String, forceRefresh: Boolean): Result<ViewerManifest> {
         val start = System.currentTimeMillis()
         val trimmed = uniqueId.trim()
         if (trimmed.isBlank()) {
             return Result.failure(ViewerError.Unavailable(ContentUnavailableReason.INVALID_UNIQUE_ID))
-        }
-
-        if (!forceRefresh) {
-            val cached = ManifestCache.get(context, trimmed)
-            if (cached != null) {
-                val elapsed = System.currentTimeMillis() - start
-                Log.d(TAG, "⚡ Manifest cache HIT for $trimmed — returning in ${elapsed}ms")
-                backgroundScope.launch { refreshManifest(trimmed) }
-                return Result.success(cached)
-            }
-        } else {
-            Log.d(TAG, "Manifest force refresh for $trimmed (e.g. new QR scan)")
         }
 
         Log.d(TAG, "Manifest cache MISS for $trimmed — full network fetch")
@@ -78,20 +42,6 @@ class ViewerRepository @Inject constructor(
             networkResult.exceptionOrNull() as? ViewerError
                 ?: ViewerError.Network(msg = "Unknown error"),
         )
-    }
-
-    /**
-     * Background refresh: fetches fresh manifest from network and updates cache.
-     * Errors are silently logged — the user already has a working cached manifest.
-     */
-    private suspend fun refreshManifest(uniqueId: String) {
-        val result = fetchManifestFromNetwork(uniqueId)
-        result.getOrNull()?.let { manifest ->
-            ManifestCache.put(context, uniqueId, manifest)
-            Log.d(TAG, "Background manifest refresh OK for $uniqueId")
-        } ?: run {
-            Log.w(TAG, "Background manifest refresh failed for $uniqueId: ${result.exceptionOrNull()}")
-        }
     }
 
     /**

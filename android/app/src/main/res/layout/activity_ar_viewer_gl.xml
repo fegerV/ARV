@@ -84,17 +84,25 @@
             android:src="@drawable/ic_videocam"
             app:tint="@android:color/white" />
 
-        <ImageButton
+        <TextView
             android:id="@+id/button_record_quality"
             android:layout_width="0dp"
             android:layout_height="48dp"
             android:layout_weight="1"
             android:background="@drawable/ar_gl_control_button_background"
             android:contentDescription="@string/record_quality_hd30"
-            android:padding="12dp"
-            android:scaleType="center"
-            android:src="@drawable/ic_record_quality"
-            app:tint="@android:color/white" />
+            android:gravity="center"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="@string/record_quality_hd30"
+            android:textColor="@android:color/white"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            app:autoSizeMaxTextSize="12sp"
+            app:autoSizeMinTextSize="9sp"
+            app:autoSizeStepGranularity="1sp"
+            app:autoSizeTextType="uniform" />
     </LinearLayout>
 
     <TextView

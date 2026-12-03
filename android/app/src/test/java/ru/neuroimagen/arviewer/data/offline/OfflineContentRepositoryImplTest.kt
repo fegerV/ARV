@@ -1,0 +1,274 @@
+package ru.neuroimagen.arviewer.data.offline
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import ru.neuroimagen.arviewer.data.model.ViewerManifest
+import ru.neuroimagen.arviewer.data.model.ViewerManifestVideo
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class OfflineContentRepositoryImplTest {
+
+    @get:Rule val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun `failed forced refresh keeps the verified package and its manifest`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("fallback"))
+        val old = setup.publish(revision = "old", marker = setup.markerBytes, video = "old-video".toByteArray())
+        val fresh = setup.manifest(
+            revision = "new",
+            marker = "new-marker".toByteArray(),
+            video = "new-video".toByteArray(),
+        )
+        val repo = setup.repository { _, _, _ -> false }
+
+        val result = repo.ensureReady(fresh, "id", force = true)
+
+        assertTrue(result is EnsureResult.Ready)
+        assertEquals("old", (result as EnsureResult.Ready).pkg.manifest.markerRevision)
+        assertEquals(old.first.readBytes().asList(), setup.files.markerFile("id", "old").readBytes().asList())
+        assertEquals(old.second.readBytes().asList(), setup.files.videoFile("id", "old").readBytes().asList())
+        assertEquals("old", setup.files.readManifest("id")?.markerRevision)
+        assertFalse(setup.files.previewFile("id", "new").exists())
+    }
+
+    @Test
+    fun `successful forced refresh publishes atomically and generates a preview`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("publish"))
+        setup.publish(revision = "old", marker = setup.markerBytes, video = "old-video".toByteArray())
+        val newMarker = setup.markerBytes
+        val newVideo = "new-video".toByteArray()
+        val fresh = setup.manifest(revision = "new", marker = newMarker, video = newVideo)
+        val repo = setup.repository { target, _, _ ->
+            target.writeBytes(if (target.name.startsWith("marker_")) newMarker else newVideo)
+            true
+        }
+
+        val result = repo.ensureReady(fresh, "id", force = true)
+
+        assertTrue(result is EnsureResult.Ready)
+        val manifest = setup.files.readManifest("id")
+        assertEquals("new", manifest?.markerRevision)
+        assertFalse(setup.files.markerFile("id", "old").exists())
+        assertFalse(setup.files.videoFile("id", "old").exists())
+        assertNotNull(setup.files.previewFile("id", "new").takeIf { it.exists() && it.length() > 0 })
+    }
+
+    @Test
+    fun `progress combines bytes from both files`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("progress"))
+        val marker = setup.markerBytes
+        val video = "video".toByteArray()
+        val manifest = setup.manifest(revision = "r1", marker = marker, video = video)
+        val repo = setup.repository { target, onProgress, _ ->
+            val bytes = if (target.name.startsWith("marker_")) marker else video
+            target.writeBytes(bytes)
+            for (chunk in 1..4) onProgress(bytes.size.toLong() * chunk / 4, bytes.size.toLong())
+            true
+        }
+        val observed = mutableListOf<DownloadProgress>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repo.progress("id").collect { observed += it } }
+
+        val result = repo.ensureReady(manifest, "id")
+        collector.cancel()
+
+        assertTrue(result is EnsureResult.Ready)
+        val final = repo.progress("id").value
+        assertEquals(marker.size.toLong() + video.size, final.bytesReceived)
+        assertEquals(marker.size.toLong() + video.size, final.totalBytes)
+        assertEquals(100, final.percent)
+        assertTrue(observed.any { it.stage == DownloadStage.VIDEO && it.bytesReceived > marker.size })
+    }
+
+    @Test
+    fun `cancellation during video leaves the published files untouched`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("cancel"))
+        val oldMarker = setup.markerBytes
+        val oldVideo = "old-video".toByteArray()
+        setup.publish(revision = "old", marker = oldMarker, video = oldVideo)
+        val fresh = setup.manifest(
+            revision = "new",
+            marker = "new-marker".toByteArray(),
+            video = "new-video".toByteArray(),
+        )
+        lateinit var repo: OfflineContentRepositoryImpl
+        repo = setup.repository { target, _, _ ->
+            if (target.name.startsWith("video_")) repo.cancel("id")
+            true
+        }
+
+        val result = repo.ensureReady(fresh, "id", force = true)
+
+        assertTrue(result is EnsureResult.Failed)
+        assertTrue((result as EnsureResult.Failed).cancelled)
+        assertEquals(oldMarker.asList(), setup.files.markerFile("id", "old").readBytes().asList())
+        assertEquals(oldVideo.asList(), setup.files.videoFile("id", "old").readBytes().asList())
+        assertEquals("old", setup.files.readManifest("id")?.markerRevision)
+    }
+
+    @Test
+    fun `invalid replacement with identical revisions leaves old files intact`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("same-revision"))
+        val oldVideo = "old-video".toByteArray()
+        setup.publish("r1", setup.markerBytes, oldVideo)
+        val manifest = setup.manifest("r1", setup.markerBytes, "new-video".toByteArray())
+        val repo = setup.repository { target, _, _ ->
+            target.writeBytes(if (target.name.startsWith("marker_")) setup.markerBytes else byteArrayOf(0))
+            true // Repository must verify independently of the downloader.
+        }
+        val result = repo.ensureReady(manifest, "id", force = true) as EnsureResult.Ready
+        assertTrue(result.pkg.fallbackUsed)
+        assertEquals(oldVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+        assertEquals(null, setup.files.readManifest("id")?.localGeneration)
+    }
+
+    @Test
+    fun `same revision replacement switches both files only after verification`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("same-success"))
+        val oldVideo = "old-video".toByteArray()
+        setup.publish("r1", setup.markerBytes, oldVideo)
+        val newVideo = "new-video".toByteArray()
+        val manifest = setup.manifest("r1", setup.markerBytes, newVideo)
+        val repo = setup.repository { target, _, _ ->
+            assertEquals(oldVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+            target.writeBytes(if (target.name.startsWith("marker_")) setup.markerBytes else newVideo)
+            true
+        }
+        assertTrue(repo.ensureReady(manifest, "id", force = true) is EnsureResult.Ready)
+        assertNotNull(setup.files.readManifest("id")?.localGeneration)
+        assertEquals(newVideo.toList(), setup.files.videoFile("id", "r1").readBytes().toList())
+        assertNotNull(OfflinePackageVerifier(setup.files).verifiedPackage("id"))
+    }
+
+    @Test
+    fun `known combined total is available while downloading marker`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("early-progress"))
+        val video = ByteArray(1000) { 1 }
+        lateinit var repo: OfflineContentRepositoryImpl
+        repo = setup.repository { target, onProgress, _ ->
+            val bytes = if (target.name.startsWith("marker_")) setup.markerBytes else video
+            onProgress(1, null)
+            assertEquals(setup.markerBytes.size.toLong() + video.size, repo.progress("id").value.totalBytes)
+            target.writeBytes(bytes)
+            true
+        }
+        repo.ensureReady(setup.manifest("r1", setup.markerBytes, video), "id")
+    }
+
+    @Test
+    fun `server restriction wins over existing identical revision`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("restricted"))
+        setup.publish("r1", setup.markerBytes, byteArrayOf(1))
+        val repo = setup.repository { _, _, _ -> error("Must not download") }
+        val result = repo.ensureReady(setup.manifest("r1", setup.markerBytes, byteArrayOf(1)).copy(status = "inactive"), "id")
+        assertTrue(result is EnsureResult.Failed)
+        assertFalse((result as EnsureResult.Failed).offlineAvailable)
+    }
+
+    @Test
+    fun `legacy cache past freshness TTL becomes durable only with a valid package`() {
+        val setup = Setup(temporaryFolder.newFolder("legacy-cache"))
+        val manifest = setup.manifest("old", setup.markerBytes, byteArrayOf(1, 2, 3))
+        setup.publish("old", setup.markerBytes, byteArrayOf(1, 2, 3))
+        setup.files.manifestFile("id").delete()
+        val cache = temporaryFolder.newFolder("manifest_cache")
+        File(cache, "id.json").apply {
+            writeText(com.google.gson.Gson().toJson(manifest))
+            setLastModified(1000L)
+        }
+        val verifier = OfflinePackageVerifier(setup.files, legacyManifestDirectory = cache)
+        assertNotNull(verifier.verifiedPackage("id"))
+        assertNotNull(setup.files.readManifest("id"))
+        File(cache, "id.json").delete()
+        assertNotNull(OfflinePackageVerifier(setup.files).verifiedPackage("id"))
+    }
+
+    @Test
+    fun `legacy migration does not revive an expired package`() {
+        val setup = Setup(temporaryFolder.newFolder("legacy-expired"))
+        setup.publish("old", setup.markerBytes, byteArrayOf(1))
+        setup.files.manifestFile("id").delete()
+        val cache = temporaryFolder.newFolder("expired_cache")
+        File(cache, "id.json").writeText(com.google.gson.Gson().toJson(
+            setup.manifest("old", setup.markerBytes, byteArrayOf(1)).copy(expiresAt = "2000-01-01T00:00:00Z")))
+        assertEquals(null, OfflinePackageVerifier(setup.files, legacyManifestDirectory = cache).verifiedPackage("id"))
+        assertFalse(setup.files.manifestFile("id").exists())
+    }
+
+    private class Setup(root: File) {
+        val files = OfflineFileStore(root)
+        val markerBytes: ByteArray = smallPng()
+        var previewCalls = 0
+        val previews = object : MarkerPreviews {
+            override suspend fun ensure(uniqueId: String, revision: String?, pruneStale: Boolean): File? {
+                previewCalls++
+                val target = files.previewFile(uniqueId, revision)
+                target.writeBytes(byteArrayOf(1, 2, 3))
+                return target
+            }
+            override suspend fun backfill(uniqueId: String): File? = null
+        }
+
+        fun publish(revision: String, marker: ByteArray, video: ByteArray): Pair<File, File> {
+            val markerFile = files.markerFile("id", revision).apply { writeBytes(marker) }
+            val videoFile = files.videoFile("id", revision).apply { writeBytes(video) }
+            files.writeManifest("id", manifest(revision, marker, video))
+            return markerFile to videoFile
+        }
+
+        fun manifest(revision: String, marker: ByteArray, video: ByteArray) = ViewerManifest(
+            manifestVersion = "1.0",
+            uniqueId = "id",
+            orderNumber = "42",
+            markerImageUrl = "https://example.com/marker.jpg",
+            photoUrl = "https://example.com/photo.jpg",
+            video = ViewerManifestVideo(
+                id = 1,
+                title = "Demo",
+                videoUrl = "https://example.com/video.mp4",
+                videoRevision = revision,
+                videoSizeBytes = video.size.toLong(),
+                videoChecksum = OfflineFileStore.sha256Bytes(video),
+            ),
+            expiresAt = "2099-01-01T00:00:00",
+            status = "active",
+            markerRevision = revision,
+            markerSizeBytes = marker.size.toLong(),
+            markerChecksum = OfflineFileStore.sha256Bytes(marker),
+        )
+
+        fun repository(handler: suspend (File, (Long, Long?) -> Unit, () -> Boolean) -> Boolean) =
+            OfflineContentRepositoryImpl(
+                files = files,
+                downloader = object : FileDownloader {
+                    override suspend fun download(
+                        initialUrl: String,
+                        target: File,
+                        expectedSize: Long?,
+                        expectedChecksum: String?,
+                        part: File,
+                        onProgress: (Long, Long?) -> Unit,
+                        isCancelled: () -> Boolean,
+                        refreshUrl: suspend () -> String?,
+                        maxAttempts: Int,
+                    ): Boolean = handler(target, onProgress, isCancelled)
+                },
+                verifier = OfflinePackageVerifier(files),
+                previews = previews,
+                refreshManifest = { null },
+            )
+
+        private fun smallPng(): ByteArray = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==",
+        )
+    }
+}

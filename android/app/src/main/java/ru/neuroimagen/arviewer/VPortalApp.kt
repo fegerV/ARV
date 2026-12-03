@@ -14,8 +14,10 @@ import ru.neuroimagen.arviewer.util.CrashReporter
 @HiltAndroidApp
 class VPortalApp : Application() {
 
+
     override fun onCreate() {
         super.onCreate()
         CrashReporter.init(enabled = !BuildConfig.DEBUG)
+
     }
 }
