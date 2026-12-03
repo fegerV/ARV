@@ -12,6 +12,18 @@ class OfflineValidityTest {
     private val validity = OfflineValidity { now }
 
     @Test
+    fun `backend ready status is playable and other statuses fail closed`() {
+        for (status in listOf("active", "ready")) {
+            assertTrue(status, validity.isUsable(manifest(status, "2099-01-01")))
+            assertFalse(status, validity.isUsable(manifest(status, "2000-01-01")))
+            assertFalse(status, validity.isUsable(manifest(status, "2099-01-01", "2000-01-01")))
+        }
+        for (status in listOf("archived", "inactive", "deactivated", "expired", "deleted", "unknown", "")) {
+            assertFalse(status, validity.isUsable(manifest(status, "2099-01-01")))
+        }
+    }
+
+    @Test
     fun `active and unexpired manifest is usable`() {
         assertTrue(validity.isUsable(manifest(status = "active", expires = "2099-01-01T00:00:00")))
     }

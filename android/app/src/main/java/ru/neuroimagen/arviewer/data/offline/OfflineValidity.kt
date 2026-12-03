@@ -10,7 +10,7 @@ import java.util.TimeZone
 class OfflineValidity(private val nowMillis: () -> Long = System::currentTimeMillis) {
 
     fun isUsable(manifest: ViewerManifest): Boolean {
-        if (!manifest.status.equals("active", ignoreCase = true)) return false
+        if (!hasPlayableStatus(manifest)) return false
         val now = nowMillis()
         listOf(manifest.expiresAt, manifest.offlineValidUntil).forEach { raw ->
             val at = raw?.toEpochMillis()
@@ -19,6 +19,9 @@ class OfflineValidity(private val nowMillis: () -> Long = System::currentTimeMil
         }
         return true
     }
+
+    fun hasPlayableStatus(manifest: ViewerManifest): Boolean =
+        manifest.status == "active" || manifest.status == "ready"
 
     private fun String.toEpochMillis(): Long? {
         val normalized = trim().replace(Regex("\\.(\\d+)(?=Z|[+-]|$)")) {

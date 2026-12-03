@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.neuroimagen.arviewer.data.model.ViewerError
 import ru.neuroimagen.arviewer.data.offline.DownloadProgress
 import ru.neuroimagen.arviewer.data.offline.DownloadStage
@@ -149,11 +150,12 @@ class MainViewModel @Inject constructor(
             try {
                 var serverError: ViewerError? = null
                 val manifest = withContext(ioDispatcher) {
-                    val local = if (!request.forceRefresh && !request.forceDownload) offline.readyPackage(id) else null
-                    if (request.preferOffline || local != null) {
-                        local?.manifest ?: offline.readyPackage(id)?.manifest
+                    if (request.preferOffline) {
+                        offline.readyPackage(id)?.manifest
                     } else {
-                        val result = repository.loadManifest(id, request.forceRefresh)
+                        val result = withTimeoutOrNull(8_000L) {
+                            repository.loadManifest(id, request.forceRefresh)
+                        } ?: Result.failure(ViewerError.Network("manifest timeout"))
                         serverError = result.exceptionOrNull() as? ViewerError
                         result.getOrNull()?.takeUnless { verifier.isExpiredOrDeactivated(it) }?.let {
                             verifier.allowAfterServerConfirmation(id)
@@ -168,7 +170,8 @@ class MainViewModel @Inject constructor(
                     if (serverError is ViewerError.Unavailable) {
                         val reason = (serverError as ViewerError.Unavailable).reason
                         if (reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED ||
-                            reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE
+                            reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE ||
+                            reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.NOT_FOUND
                         ) {
                             withContext(ioDispatcher) { verifier.revoke(id) }
                             savedCodes.setStatus(id, ru.neuroimagen.arviewer.data.offline.DownloadStatus.EXPIRED)
@@ -194,7 +197,9 @@ class MainViewModel @Inject constructor(
                     withContext(ioDispatcher) { verifier.revoke(id) }
                     // Server-confirmed restriction must never be bypassed by cache.
                     fail(gen, ViewerError.Unavailable(
-                        ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED,
+                        if (ru.neuroimagen.arviewer.data.offline.OfflineValidity().hasPlayableStatus(manifest))
+                            ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED
+                        else ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE,
                     ), retryable = false, offlineAvailable = false)
                     return@launch
                 }

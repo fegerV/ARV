@@ -68,6 +68,7 @@ object OfflineModule {
             val failure = result.exceptionOrNull() as? ru.neuroimagen.arviewer.data.model.ViewerError.Unavailable
             if (failure?.reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.SUBSCRIPTION_EXPIRED ||
                 failure?.reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.CONTENT_NOT_ACTIVE ||
+                failure?.reason == ru.neuroimagen.arviewer.data.model.ContentUnavailableReason.NOT_FOUND ||
                 result.getOrNull()?.let { verifier.isExpiredOrDeactivated(it) } == true) {
                 verifier.revoke(uniqueId)
                 null

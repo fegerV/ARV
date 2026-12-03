@@ -21,6 +21,38 @@ class OfflineContentRepositoryImplTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun `new video reuses verified marker and metadata changes download nothing`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("selective"))
+        setup.publish("old", setup.markerBytes, "old-video".toByteArray())
+        val fresh = setup.manifest("new", setup.markerBytes, "new-video".toByteArray())
+            .copy(markerRevision = "old")
+        var downloads = 0
+        val repo = setup.repository { target, _, _ ->
+            downloads++
+            assertTrue(target.name.startsWith("video_"))
+            target.writeBytes("new-video".toByteArray())
+            true
+        }
+        assertTrue(repo.ensureReady(fresh, "id") is EnsureResult.Ready)
+        assertEquals(1, downloads)
+        assertTrue(repo.ensureReady(fresh.copy(orderNumber = "renamed"), "id") is EnsureResult.Ready)
+        assertEquals(1, downloads)
+    }
+
+    @Test
+    fun `missing revisions are not identity and different video IDs never match`() {
+        val setup = Setup(temporaryFolder.newFolder("identity"))
+        val original = setup.manifest("old", setup.markerBytes, "video".toByteArray())
+        val legacy = original.copy(markerRevision = null, markerChecksum = null,
+            video = original.video.copy(videoRevision = null, videoChecksum = null))
+        assertFalse(MediaIdentity.marker(legacy, legacy))
+        assertFalse(MediaIdentity.video(legacy, legacy))
+        assertFalse(MediaIdentity.video(original, original.copy(video = original.video.copy(id = 2))))
+        assertTrue(MediaIdentity.marker(original, original.copy(markerRevision = null)))
+        assertFalse(MediaIdentity.marker(original, original.copy(markerChecksum = "different")))
+    }
+
+    @Test
     fun `failed forced refresh keeps the verified package and its manifest`() = runTest {
         val setup = Setup(temporaryFolder.newFolder("fallback"))
         val old = setup.publish(revision = "old", marker = setup.markerBytes, video = "old-video".toByteArray())

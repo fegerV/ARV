@@ -82,11 +82,12 @@ class OfflineContentRepositoryImpl(
                 emit(uniqueId, DownloadStatus.FAILED, DownloadStage.CHECKING, error = "expired")
                 return@withLock EnsureResult.Failed(DownloadStage.CHECKING, "expired")
             }
-            val sameRevision = old != null &&
-                old.manifest.markerRevision == manifest.markerRevision &&
-                old.manifest.video.videoRevision == manifest.video.videoRevision
+            val sameMarker = old != null && MediaIdentity.marker(old.manifest, manifest)
+            val sameVideo = old != null && MediaIdentity.video(old.manifest, manifest)
+            val sameRevision = sameMarker && sameVideo
 
-            if (!force && sameRevision && files.hasCompletePackage(uniqueId, manifest)) {
+            if (!force && sameRevision && old!!.manifest.markerRevision == manifest.markerRevision &&
+                old.manifest.video.videoRevision == manifest.video.videoRevision) {
                 val renewed = manifest.copy(localGeneration = old!!.manifest.localGeneration,
                     markerSizeBytes = old.manifest.markerSizeBytes,
                     markerChecksum = old.manifest.markerChecksum,
@@ -108,6 +109,8 @@ class OfflineContentRepositoryImpl(
             val markerTarget = files.markerForManifest(uniqueId, candidate)
             val videoTarget = files.videoForManifest(uniqueId, candidate)
             try {
+            if (!force && sameMarker) old!!.marker.copyTo(markerTarget, overwrite = true)
+            if (!force && sameVideo) old!!.video.copyTo(videoTarget, overwrite = true)
             progress.getValue(uniqueId).value = DownloadProgress(
                 status = DownloadStatus.DOWNLOADING,
                 markerTotal = manifest.markerSizeBytes?.takeIf { it > 0 },
@@ -122,7 +125,9 @@ class OfflineContentRepositoryImpl(
                     expectedSize = manifest.markerSizeBytes,
                     expectedChecksum = manifest.markerChecksum,
                     isCancelled = { uniqueId in cancelled },
-                    refreshUrl = { refreshManifest(uniqueId)?.markerImageUrl },
+                    refreshUrl = { refreshManifest(uniqueId)?.takeIf {
+                        !verifier.isExpiredOrDeactivated(it) && MediaIdentity.marker(manifest, it)
+                    }?.markerImageUrl },
                     onProgress = { received, total -> updateBytes(uniqueId, DownloadStage.MARKER, received, total) },
                 )
                 if (!ok) return@withLock failOrFallback(uniqueId, DownloadStage.MARKER, "marker", old)
@@ -141,7 +146,9 @@ class OfflineContentRepositoryImpl(
                     expectedSize = manifest.video.videoSizeBytes,
                     expectedChecksum = manifest.video.videoChecksum,
                     isCancelled = { uniqueId in cancelled },
-                    refreshUrl = { refreshManifest(uniqueId)?.video?.videoUrl },
+                    refreshUrl = { refreshManifest(uniqueId)?.takeIf {
+                        !verifier.isExpiredOrDeactivated(it) && MediaIdentity.video(manifest, it)
+                    }?.video?.videoUrl },
                     onProgress = { received, total -> updateBytes(uniqueId, DownloadStage.VIDEO, received, total) },
                 )
                 if (!ok) return@withLock failOrFallback(uniqueId, DownloadStage.VIDEO, "video", old)

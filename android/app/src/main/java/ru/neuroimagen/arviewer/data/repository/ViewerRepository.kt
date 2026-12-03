@@ -30,7 +30,7 @@ class ViewerRepository @Inject constructor(
         }
 
         Log.d(TAG, "Manifest cache MISS for $trimmed — full network fetch")
-        val networkResult = fetchManifestFromNetwork(trimmed)
+        val networkResult = fetchManifestFromNetwork(trimmed, forceRefresh)
         val elapsed = System.currentTimeMillis() - start
         networkResult.getOrNull()?.let { manifest ->
             ManifestCache.put(context, trimmed, manifest)
@@ -47,7 +47,7 @@ class ViewerRepository @Inject constructor(
     /**
      * Fetches manifest from API. Returns Result with proper error (Server/Unavailable/Network).
      */
-    private suspend fun fetchManifestFromNetwork(uniqueId: String): Result<ViewerManifest> {
+    private suspend fun fetchManifestFromNetwork(uniqueId: String, observe: Boolean): Result<ViewerManifest> {
         return try {
             val checkResponse = api.checkContent(uniqueId)
             if (!checkResponse.isSuccessful) {
@@ -59,7 +59,7 @@ class ViewerRepository @Inject constructor(
                 return Result.failure(ViewerError.Unavailable(reason))
             }
 
-            val manifestResponse = api.getManifest(uniqueId)
+            val manifestResponse = api.getManifest(uniqueId, observe)
             if (!manifestResponse.isSuccessful) {
                 return Result.failure(mapHttpToError(manifestResponse.code(), manifestResponse.message()))
             }
@@ -100,8 +100,9 @@ class ViewerRepository @Inject constructor(
 
     private fun mapHttpToError(code: Int, message: String?): ViewerError {
         return when (code) {
-            403 -> ViewerError.Unavailable(ContentUnavailableReason.SUBSCRIPTION_EXPIRED)
-            404 -> ViewerError.Unavailable(ContentUnavailableReason.NOT_FOUND)
+            // Only the typed /check response confirms a content restriction.
+            // A proxy or missing media may also produce HTTP 403/404.
+            403, 404 -> ViewerError.Server(code, msg = message)
             400 -> ViewerError.Server(code, msg = message)
             else -> ViewerError.Server(code, msg = message)
         }

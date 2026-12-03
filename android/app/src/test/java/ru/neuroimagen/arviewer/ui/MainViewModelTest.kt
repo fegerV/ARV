@@ -41,6 +41,49 @@ class MainViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
 
+    @Test
+    fun `ordinary saved opening checks server but explicit offline opening does not`() = runTest {
+        val manifest = sampleManifest("saved")
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(manifest)), local = verified(manifest))
+        val loader = FakeManifestLoader { _, _ -> Result.success(manifest.copy(status = "ready")) }
+        val vm = viewModel(loader, offline)
+        vm.prepare("saved")
+        advanceUntilIdle()
+        assertEquals(1, loader.calls.size)
+        assertTrue(vm.uiState.value is MainViewModel.UiState.NavigateToAr)
+        vm.prepare("saved", preferOffline = true)
+        advanceUntilIdle()
+        assertEquals(1, loader.calls.size)
+        assertTrue(vm.uiState.value is MainViewModel.UiState.NavigateToAr)
+    }
+
+    @Test
+    fun `manifest timeout falls back to verified saved content`() = runTest {
+        val manifest = sampleManifest("saved")
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(manifest)), local = verified(manifest))
+        val loader = FakeManifestLoader { _, _ -> CompletableDeferred<Result<ViewerManifest>>().await() }
+        val vm = viewModel(loader, offline)
+        vm.prepare("saved")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value is MainViewModel.UiState.NavigateToAr)
+        assertEquals(1, loader.calls.size)
+    }
+
+    @Test
+    fun `confirmed deletion blocks local content but generic HTTP 404 permits fallback`() = runTest {
+        val manifest = sampleManifest("saved")
+        for (error in listOf(ViewerError.Unavailable(ContentUnavailableReason.NOT_FOUND), ViewerError.Server(404))) {
+            val offline = FakeOfflineRepository(EnsureResult.Ready(verified(manifest)), local = verified(manifest))
+            val vm = viewModel(FakeManifestLoader { _, _ -> Result.failure(error) }, offline)
+            vm.prepare("saved")
+            advanceUntilIdle()
+            if (error is ViewerError.Unavailable) {
+                assertTrue(vm.uiState.value is MainViewModel.UiState.Error)
+                assertEquals(0, offline.ensureCalls)
+            } else assertTrue(vm.uiState.value is MainViewModel.UiState.NavigateToAr)
+        }
+    }
+
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -228,6 +271,7 @@ class MainViewModelTest {
     private class FakeOfflineRepository(
         private val result: EnsureResult? = null,
         private val pending: CompletableDeferred<EnsureResult>? = null,
+        private val local: OfflinePackageVerifier.Verified? = null,
     ) : OfflineContentRepository {
         private val state = MutableStateFlow(DownloadProgress())
         var ensureCalls = 0
@@ -246,7 +290,7 @@ class MainViewModelTest {
             return pending?.await() ?: result!!
         }
 
-        override suspend fun readyPackage(uniqueId: String) = null
+        override suspend fun readyPackage(uniqueId: String) = local
         override suspend fun readyVideoFile(uniqueId: String, revision: String?) = null
         override fun reset(uniqueId: String) {
             state.value = DownloadProgress()
