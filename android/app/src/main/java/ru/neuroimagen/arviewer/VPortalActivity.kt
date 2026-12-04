@@ -16,8 +16,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.widget.PopupMenu
 import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.TextureView
@@ -30,11 +32,13 @@ import android.widget.ImageButton
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
+import androidx.core.view.forEach
 import androidx.core.view.WindowInsetsCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -64,6 +68,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import ru.neuroimagen.arviewer.ui.VPortalViewModel
 import ru.neuroimagen.arviewer.util.CrashReporter
 import ru.neuroimagen.arviewer.data.offline.OfflineFileStore
+import ru.neuroimagen.arviewer.data.offline.PlaybackLeases
 import ru.neuroimagen.arviewer.data.offline.AnalyticsEventQueue
 import ru.neuroimagen.arviewer.data.offline.QueuedAnalyticsEvent
 import java.util.UUID
@@ -90,6 +95,11 @@ class VPortalActivity : AppCompatActivity() {
     @Inject
     lateinit var offlineFileStore: OfflineFileStore
 
+    @Inject
+    lateinit var playbackLeases: PlaybackLeases
+
+    private var playbackLease: PlaybackLeases.Lease? = null
+
     private var currentManifest: ViewerManifest? = null
 
     private fun track(eventType: String) {
@@ -115,7 +125,7 @@ class VPortalActivity : AppCompatActivity() {
     // User choice for the current viewing session. Floating mode starts muted.
     private var floatingAudioEnabled = false
     private var recordButton: ImageButton? = null
-    private var recordQualityButton: ImageButton? = null
+    private var recordQualityButton: TextView? = null
     private var audioButton: ImageButton? = null
     private var recordingIndicator: TextView? = null
     private var recordingTimer: TextView? = null
@@ -195,6 +205,8 @@ class VPortalActivity : AppCompatActivity() {
         floatingVideoPlayer = null
         exoPlayer?.release()
         exoPlayer = null
+        playbackLease?.close()
+        playbackLease = null
         arSession?.close()
         arSession = null
         super.onDestroy()
@@ -392,6 +404,10 @@ class VPortalActivity : AppCompatActivity() {
      */
     private fun setupArScene(session: Session, manifest: ViewerManifest) {
         currentManifest = manifest
+        // Hold the generation we are about to play: a concurrent update from
+        // the gallery must not delete the files under the running player.
+        playbackLease?.close()
+        playbackLease = playbackLeases.acquire(manifest.uniqueId, manifest.localGeneration)
         floatingVideoAspectRatio = resolveVideoAspectRatio(manifest)
         val renderer = ArRenderer(
             appContext = applicationContext,
@@ -452,8 +468,8 @@ class VPortalActivity : AppCompatActivity() {
         recordButton = root.findViewById<ImageButton>(R.id.button_record_video).apply {
             setOnClickListener { toggleRecording() }
         }
-        recordQualityButton = root.findViewById<ImageButton>(R.id.button_record_quality).apply {
-            setOnClickListener { cycleRecordingQuality() }
+        recordQualityButton = root.findViewById<TextView>(R.id.button_record_quality).apply {
+            setOnClickListener { showRecordingQualityMenu(this) }
         }
         audioButton = root.findViewById<ImageButton>(R.id.button_audio).apply {
             setOnClickListener {
@@ -565,8 +581,7 @@ class VPortalActivity : AppCompatActivity() {
         renderer.startRecording(tempFile, selectedRecordingConfig, enableAudio) { outputPath ->
             stopRecordingTimer()
             recordButton?.contentDescription = getString(R.string.record_video)
-            recordQualityButton?.isEnabled = true
-            recordQualityButton?.alpha = 1f
+            updateRecordingQualityButton()
             recordingIndicator?.visibility = View.GONE
             recordingTimer?.visibility = View.GONE
             if (outputPath != null) {
@@ -940,15 +955,28 @@ class VPortalActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun initRecordingQuality() {
-        val maxSupportedFps = detectMaxBackCameraFps()
+        val maxSupportedFps = minOf(detectMaxBackCameraFps(), arSession?.cameraConfig?.fpsRange?.upper ?: 30)
         availableRecordingConfigs = buildSupportedConfigs(maxSupportedFps)
+        if (availableRecordingConfigs.isEmpty()) {
+            recordButton?.isEnabled = false
+            recordQualityButton?.setText(R.string.record_quality_unavailable)
+            recordQualityButton?.isEnabled = false
+            return
+        }
         val preferredDefault = if (maxSupportedFps >= 60) ArRecorder.PRESET_FHD_60 else ArRecorder.PRESET_FHD_30
         val stored = getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE).getString(
             PREF_RECORDING_QUALITY,
             preferredDefault.key
         )
         selectedRecordingConfig = availableRecordingConfigs.firstOrNull { it.key == stored }
-            ?: preferredDefault
+            ?: availableRecordingConfigs.last()
+        if (selectedRecordingConfig.key != stored) {
+            // A stored 60 FPS choice on a 30 FPS device must not be restored again.
+            getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE)
+                .edit()
+                .putString(PREF_RECORDING_QUALITY, selectedRecordingConfig.key)
+                .apply()
+        }
 
         if (stored == ArRecorder.PRESET_FHD_60.key && maxSupportedFps < 60) {
             Toast.makeText(
@@ -968,7 +996,23 @@ class VPortalActivity : AppCompatActivity() {
         if (maxFps >= 60) {
             configs.add(ArRecorder.PRESET_FHD_60)
         }
-        return configs
+        val metrics = resources.displayMetrics
+        return configs.filter { config ->
+            val scale = minOf(1f, config.maxLongEdge.toFloat() / maxOf(metrics.widthPixels, metrics.heightPixels))
+            val width = ((metrics.widthPixels * scale).toInt() / 2) * 2
+            val height = ((metrics.heightPixels * scale).toInt() / 2) * 2
+            runCatching {
+                android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+                    codec.isEncoder && codec.supportedTypes.any { it.equals("video/avc", true) } &&
+                        runCatching {
+                            val capabilities = codec.getCapabilitiesForType("video/avc")
+                            capabilities.colorFormats.contains(android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface) &&
+                                capabilities.videoCapabilities.areSizeAndRateSupported(width, height, config.frameRate.toDouble()) &&
+                                capabilities.videoCapabilities.bitrateRange.contains(config.videoBitRate)
+                        }.getOrDefault(false)
+                }
+            }.getOrDefault(false)
+        }
     }
 
     private fun detectMaxBackCameraFps(): Int {
@@ -993,24 +1037,49 @@ class VPortalActivity : AppCompatActivity() {
         }
     }
 
-    private fun cycleRecordingQuality() {
-        val renderer = arRenderer ?: return
-        if (renderer.isRecording || availableRecordingConfigs.isEmpty()) {
-            return
+    /** Compact popup listing only modes this device can actually record. */
+    private fun showRecordingQualityMenu(anchor: View) {
+        if (arRenderer?.isRecording == true || availableRecordingConfigs.isEmpty()) return
+        val themedContext = ContextThemeWrapper(this, R.style.Theme_VPortal_RecordingQualityMenu)
+        val popup = PopupMenu(themedContext, anchor).apply {
+            menuInflater.inflate(R.menu.menu_record_quality, menu)
+            menu.setGroupCheckable(0, true, true)
         }
-        val currentIndex = availableRecordingConfigs.indexOfFirst { it.key == selectedRecordingConfig.key }
-            .takeIf { it >= 0 } ?: 0
-        val nextIndex = (currentIndex + 1) % availableRecordingConfigs.size
-        selectedRecordingConfig = availableRecordingConfigs[nextIndex]
+        val supported = availableRecordingConfigs.map { it.key }.toSet()
+        popup.menu.forEach { item: MenuItem ->
+            item.isVisible = item.itemId.menuKey() in supported
+            item.isChecked = item.itemId.menuKey() == selectedRecordingConfig.key
+        }
+        popup.setOnMenuItemClickListener { item ->
+            val config = availableRecordingConfigs.firstOrNull { it.key == item.itemId.menuKey() }
+            if (config == null || arRenderer?.isRecording == true) {
+                return@setOnMenuItemClickListener false
+            }
+            selectRecordingQuality(config)
+            true
+        }
+        popup.show()
+    }
+
+    private fun Int.menuKey(): String = when (this) {
+        R.id.menu_quality_hd30 -> ArRecorder.PRESET_HD_30.key
+        R.id.menu_quality_fhd30 -> ArRecorder.PRESET_FHD_30.key
+        R.id.menu_quality_fhd60 -> ArRecorder.PRESET_FHD_60.key
+        else -> ""
+    }
+
+    /** Single write path for the user choice, fallback and restored default. */
+    private fun selectRecordingQuality(config: ArRecorder.RecordingConfig) {
+        selectedRecordingConfig = config
         getSharedPreferences(PREFS_RECORDING, MODE_PRIVATE)
             .edit()
-            .putString(PREF_RECORDING_QUALITY, selectedRecordingConfig.key)
+            .putString(PREF_RECORDING_QUALITY, config.key)
             .apply()
         updateRecordingQualityButton()
         Toast.makeText(
             this,
-            getString(R.string.record_quality_changed, qualityLabel(selectedRecordingConfig)),
-            Toast.LENGTH_SHORT
+            getString(R.string.record_quality_changed, qualityLabel(config)),
+            Toast.LENGTH_SHORT,
         ).show()
     }
 
@@ -1025,10 +1094,11 @@ class VPortalActivity : AppCompatActivity() {
     }
 
     private fun updateRecordingQualityButton() {
+        val label = qualityLabel(selectedRecordingConfig)
         recordQualityButton?.apply {
-            // ImageButton has no text; expose the quality as its content description.
-            contentDescription = qualityLabel(selectedRecordingConfig)
-            isEnabled = availableRecordingConfigs.size > 1
+            text = label
+            contentDescription = label
+            isEnabled = availableRecordingConfigs.size > 1 && arRenderer?.isRecording != true
             alpha = if (isEnabled) 1f else 0.7f
         }
     }

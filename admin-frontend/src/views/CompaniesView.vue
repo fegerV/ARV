@@ -142,7 +142,7 @@ async function confirmRemove(company: Company) {
                 <td>
                   <div class="table-actions">
                     <button v-if="session.hasPermission('organization.manage')" class="icon-button" aria-label="Редактировать" @click="openEdit(company)"><Pencil :size="16" /></button>
-                    <button v-if="session.isSuperAdmin" class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(company)"><Trash2 :size="16" /></button>
+                    <button v-if="session.isSuperAdmin" class="icon-button danger-icon" :disabled="remove.isPending.value" aria-label="Удалить" @click="confirmRemove(company)"><Trash2 :size="16" /></button>
                   </div>
                 </td>
               </tr>

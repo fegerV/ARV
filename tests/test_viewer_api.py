@@ -288,10 +288,14 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
         photo_path=None,
         marker_status="ready",
         order_number="ORD-11",
+        marker_checksum="a" * 64,
+        marker_size_bytes=123,
     )
     video = SimpleNamespace(
         id=22,
         filename="clip.mp4",
+        checksum="b" * 64,
+        size_bytes=456,
         video_url="/storage/videos/clip.mp4",
         preview_url="/storage/videos/clip-preview.jpg",
         duration=15,
@@ -316,6 +320,11 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
 
     async def fake_record_view(_ar_content, _request, _db):
         seen["recorded"] += 1
+
+    async def fake_next_boundary(*args):
+        return None
+
+    monkeypatch.setattr(viewer, "next_playback_boundary", fake_next_boundary)
 
     async def fake_set_cached_manifest(cache_unique_id, payload):
         seen["cached"] += 1
@@ -345,6 +354,22 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
     # Sequential/cyclic rotation advances state; caching this response would
     # replay the old step, so it is invalidated and never stored.
     assert seen == {"rotation_updates": 1, "recorded": 1, "cached": 0, "invalidated": 1}
+    import json
+    first = json.loads(payload)
+    assert first["marker_revision"] == "a" * 64
+    assert first["marker_checksum"] == "a" * 64
+    assert first["marker_size_bytes"] == 123
+    assert first["video"]["video_revision"] == "b" * 64
+    ar_content.updated_at = datetime.now(timezone.utc)
+    video.updated_at = datetime.now(timezone.utc)
+    ar_content.views_count = 999
+    video.filename = "renamed.mp4"
+    second = json.loads((await viewer._build_manifest(unique_id, request, db)).body)
+    assert first["marker_revision"] == second["marker_revision"]
+    assert first["video"]["video_revision"] == second["video"]["video_revision"]
+    counts = dict(seen)
+    await viewer._build_manifest(unique_id, request, db, observe=True)
+    assert seen == counts  # diagnostics cannot count a view or advance rotation
 
 
 @pytest.mark.asyncio

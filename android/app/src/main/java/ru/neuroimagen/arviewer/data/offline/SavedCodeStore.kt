@@ -1,7 +1,7 @@
 package ru.neuroimagen.arviewer.data.offline
 
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
+import com.google.gson.JsonParser
 import java.io.File
 
 /**
@@ -11,13 +11,25 @@ class SavedCodeStore(
     private val file: File,
     private val gson: Gson = Gson(),
 ) {
-    private val type = object : TypeToken<MutableList<SavedCode>>() {}.type
     private val lock = Any()
 
     fun all(): List<SavedCode> = synchronized(lock) {
         if (!file.exists()) return emptyList()
         try {
-            gson.fromJson<MutableList<SavedCode>>(file.readText(), type)?.toList().orEmpty()
+            JsonParser.parseString(file.readText()).asJsonArray.mapNotNull { item ->
+                runCatching {
+                    val json = item.asJsonObject
+                    val status = (json.get("status") ?: json.get("i"))?.asString
+                    json.remove("i")
+                    json.addProperty("status", DownloadStatus.entries.firstOrNull { it.name == status }?.name ?: "QUEUED")
+                    val code = gson.fromJson(json, SavedCode::class.java)
+                    require(!code.uniqueId.isNullOrBlank())
+                    // 1.1.0 generated titles from order numbers. Keep real user names.
+                    val name = code.displayName.orEmpty()
+                    code.copy(displayName = if (name == code.orderNumber || name == code.uniqueId || name == "AR-???") "" else name,
+                        publicLink = code.publicLink ?: "https://ar.neuroimagen.ru/view/${code.uniqueId}")
+                }.getOrNull()
+            }
         } catch (_: Exception) {
             emptyList() // never break startup on a damaged index
         }
@@ -68,7 +80,6 @@ class SavedCodeStore(
     private fun write(items: MutableList<SavedCode>) {
         val temp = File(file.parentFile, "${file.name}.part")
         temp.writeText(gson.toJson(items))
-        if (file.exists() && !file.delete()) return
-        temp.renameTo(file)
+        check(OfflineFileStore(file.parentFile!!).commit(temp, file)) { "Cannot save code index" }
     }
 }

@@ -4,7 +4,7 @@ import {
   Activity, Bell, Boxes, Building2, ChartNoAxesCombined, ChevronDown, DatabaseBackup,
   CalendarDays, FileClock, Film, FolderKanban, HelpCircle, LogOut, Menu, Moon, Search, Settings, Sun, X,
 } from '@lucide/vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { openCommand } from '@/composables/useCommandPalette'
@@ -16,16 +16,40 @@ import type { NotificationItem, Paginated } from '@/types'
 const session = useSessionStore()
 const route = useRoute()
 const userMenu = ref(false)
+const userMenuWrap = ref<HTMLElement | null>(null)
 const online = ref(navigator.onLine)
 const updateConnectivity = () => { online.value = navigator.onLine }
+
+// The menu is a popover, so it must close the way every other popover does:
+// a click outside it, Escape, or a route change.
+function onDocumentPointerDown(event: MouseEvent) {
+  if (!userMenu.value) return
+  if (!userMenuWrap.value?.contains(event.target as Node)) userMenu.value = false
+}
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && userMenu.value) userMenu.value = false
+}
+watch(() => route.fullPath, () => { userMenu.value = false })
+
+// The sidebar scrolls on short windows; the current page must never be the
+// half-clipped item at the bottom edge. Runs on mount too, because the first
+// render is not a route change.
+watch(() => route.path, async () => {
+  await nextTick()
+  document.querySelector('.sidebar-nav .nav-link.active')?.scrollIntoView({ block: 'nearest' })
+}, { immediate: true })
 
 onMounted(() => {
   window.addEventListener('online', updateConnectivity)
   window.addEventListener('offline', updateConnectivity)
+  document.addEventListener('mousedown', onDocumentPointerDown)
+  window.addEventListener('keydown', onDocumentKeydown)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('online', updateConnectivity)
   window.removeEventListener('offline', updateConnectivity)
+  document.removeEventListener('mousedown', onDocumentPointerDown)
+  window.removeEventListener('keydown', onDocumentKeydown)
 })
 
 const primary = [
@@ -113,16 +137,22 @@ function isActive(path: string): boolean {
           <RouterLink class="icon-button notification-link" to="/notifications" aria-label="Уведомления">
             <Bell :size="19" /><span v-if="unread" class="notification-dot">{{ unread > 9 ? '9+' : unread }}</span>
           </RouterLink>
-          <div class="user-menu-wrap">
-            <button class="user-button" @click="userMenu = !userMenu">
+          <div ref="userMenuWrap" class="user-menu-wrap">
+            <button
+              class="user-button"
+              type="button"
+              aria-haspopup="menu"
+              :aria-expanded="userMenu"
+              @click="userMenu = !userMenu"
+            >
               <span class="avatar">{{ initials(session.user?.full_name) }}</span>
               <span class="user-copy"><strong>{{ session.user?.full_name }}</strong><small>{{ session.isSuperAdmin ? 'Суперадминистратор' : session.user?.role }}</small></span>
               <ChevronDown :size="16" />
             </button>
-            <div v-if="userMenu" class="user-menu">
+            <div v-if="userMenu" class="user-menu" role="menu">
               <div><strong>{{ session.user?.full_name }}</strong><span>{{ session.user?.email }}</span></div>
-              <a href="/admin" target="_blank"><Activity :size="17" /> Старая админка</a>
-              <button @click="session.logout()"><LogOut :size="17" /> Выйти</button>
+              <a href="/admin" target="_blank" role="menuitem"><Activity :size="17" /> Старая админка</a>
+              <button type="button" role="menuitem" @click="session.logout()"><LogOut :size="17" /> Выйти</button>
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@
 AR Content API routes with Company → Project → AR Content hierarchy.
 """
 from uuid import uuid4, UUID
+import asyncio
 from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Form, Depends, HTTPException, Query, BackgroundTasks, Request
@@ -81,6 +82,8 @@ def analyze_marker_image(content: ARContent, photo_path: Path, stored_path: str,
         metadata["quality_issue_reason"] = reason
 
     content.marker_path = stored_path
+    from app.services.media_identity import fingerprint
+    content.marker_checksum, content.marker_size_bytes = fingerprint(photo_path)
     content.marker_url = photo_url
     content.marker_status = status
     content.marker_metadata = metadata
@@ -466,6 +469,41 @@ async def list_ar_content(
 
 
 # Внутренняя функция для создания AR-контента
+async def _find_created(db: AsyncSession, company_id: int, creation_key: str) -> "ARContent | None":
+    """Look up an object created by an earlier attempt with the same key."""
+    result = await db.execute(
+        select(ARContent).where(
+            ARContent.company_id == company_id,
+            ARContent.creation_key == creation_key,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+def _create_response(ar_content: "ARContent") -> "ARContentCreateResponse":
+    """Same shape as a fresh create, so the client cannot tell them apart."""
+    return ARContentCreateResponse(
+        id=ar_content.id,
+        order_number=ar_content.order_number,
+        unique_id=str(ar_content.unique_id),
+        public_link=build_unique_link(ar_content.unique_id),
+        qr_code_url=ar_content.qr_code_url or "",
+        photo_url=ar_content.photo_url or "",
+        video_url=ar_content.video_url or "",
+        photo_analysis=None,
+    )
+
+
+def _read_creation_key(request: Request) -> str | None:
+    """Optional Idempotency-Key for create; same alphabet as the video upload key."""
+    key = request.headers.get("Idempotency-Key")
+    if not key:
+        return None
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{16,64}", key):
+        raise HTTPException(status_code=400, detail="Idempotency-Key must be 16-64 safe characters")
+    return key
+
+
 async def _create_ar_content(
     company_id: int,
     project_id: int,
@@ -478,10 +516,19 @@ async def _create_ar_content(
     db: AsyncSession,
     auto_enhance: bool = True,
     background_tasks: Optional["BackgroundTasks"] = None,
+    creation_key: str | None = None,
 ):
     """Внутренняя функция для создания AR-контента"""
     t0 = time.perf_counter()
     logger.info("ar_content_create_start", company_id=company_id, project_id=project_id)
+
+    # A retried create (lost response, reload, double click) must return the
+    # object the first attempt created instead of making a second one.
+    if creation_key:
+        existing = await _find_created(db, company_id, creation_key)
+        if existing is not None:
+            logger.info("ar_content_create_replayed", ar_content_id=existing.id)
+            return _create_response(existing)
 
     created_files: list[str] = []
     success = False
@@ -678,6 +725,7 @@ async def _create_ar_content(
             video_url=video_url,
             qr_code_path=db_qr_path,
             qr_code_url=qr_code_url,
+            creation_key=creation_key,
             status="pending"
         )
         
@@ -688,10 +736,20 @@ async def _create_ar_content(
                 break
             except IntegrityError:
                 await db.rollback()
+                # A concurrent retry with the same key won the race: return
+                # that object. Our own files are removed by the finally block.
+                if creation_key:
+                    existing = await _find_created(db, company_id, creation_key)
+                    if existing is not None:
+                        logger.info("ar_content_create_race_replayed", ar_content_id=existing.id)
+                        return _create_response(existing)
                 if attempt == 2:
                     raise
                 order_number = await generate_order_number(project_id, db)
                 ar_content.order_number = order_number
+                # rollback() expunged the pending instance; re-add it so the
+                # retry actually inserts instead of committing an empty unit.
+                db.add(ar_content)
         await db.refresh(ar_content)
         
         # Generate thumbnail (use enhanced image path when auto-enhance was applied)
@@ -732,7 +790,11 @@ async def _create_ar_content(
             filename=video_filename,
             video_path=db_video_path,
             video_url=video_url,
-            preview_url=video_url,
+            # preview_url stays empty until the thumbnail job extracts a real
+            # frame; pointing it at the video makes every <img> in the admin
+            # (and the manifest thumbnail) a broken image.
+            checksum=getattr(video_file, "media_checksum", None),
+            size_bytes=getattr(video_file, "media_size_bytes", None),
             is_active=True,
             status="uploaded"
         )
@@ -791,6 +853,8 @@ async def _create_ar_content(
                 marker_metadata["quality_issue_reason"] = quality_issue_reason
             
             ar_content.marker_path = db_photo_path
+            from app.services.media_identity import fingerprint
+            ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(fingerprint, photo_path)
             ar_content.marker_url = photo_url_val
             ar_content.marker_status = marker_status  # "ready" or "low_quality"
             ar_content.marker_metadata = marker_metadata
@@ -919,7 +983,6 @@ async def _create_ar_content(
                 try:
                     p = Path(path)
                     if p.is_dir():
-                        import asyncio
                         await asyncio.to_thread(shutil.rmtree, p, ignore_errors=True)
                     elif p.exists():
                         p.unlink(missing_ok=True)
@@ -1057,6 +1120,7 @@ async def create_ar_content(
         auto_enhance=auto_enhance,
         db=db,
         background_tasks=background_tasks,
+        creation_key=_read_creation_key(request),
     )
 
 
@@ -1186,6 +1250,7 @@ async def create_ar_content_hierarchical(
             auto_enhance=bool(data.get("auto_enhance")),
             db=db,
             background_tasks=background_tasks,
+            creation_key=_read_creation_key(request),
         )
     except HTTPException:
         raise
@@ -1432,6 +1497,8 @@ async def update_ar_content_photo(
     # Update database
     ar_content.photo_path = str(photo_path)
     ar_content.photo_url = photo_url_val
+    from app.services.media_identity import fingerprint
+    ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(fingerprint, photo_path)
 
     # (Best-effort) regenerate thumbnail
     try:
@@ -1527,9 +1594,11 @@ async def update_ar_content_video(
     active_video = ar_content.active_video
     if active_video:
         active_video.video_path = str(video_path)
+        active_video.checksum = getattr(video, "media_checksum", None)
+        active_video.size_bytes = getattr(video, "media_size_bytes", None)
         active_video.video_url = video_url_val
         active_video.filename = video_filename
-        active_video.preview_url = video_url_val
+        # Keep the last real thumbnail visible while force=True regenerates it.
         active_video.status = "ready"
 
     await db.commit()

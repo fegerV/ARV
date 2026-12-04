@@ -26,6 +26,7 @@ type VideoCheck = {
 }
 type LastContext = { company_id: string; project_id: string }
 type CreatedResult = {
+  unique_id?: string
   id: number
   order_number: string
   public_link: string | null
@@ -69,11 +70,20 @@ const saving = ref(false)
 const progress = ref(0)
 const uploadTotal = ref(0)
 const uploadDone = ref(0)
+// Per-file XHR progress resets to 0 between files; the overall figure has to
+// include the uploads that already finished or the bar jumps backwards.
 const aggregateProgress = computed(() => {
-  if (!uploadTotal.value) return progress.value
-  const fraction = (uploadDone.value + progress.value / 100) / uploadTotal.value
-  return Math.min(100, Math.round(fraction * 100))
+  const total = Math.max(uploadTotal.value, 1)
+  return Math.min(100, Math.round(((uploadDone.value + progress.value / 100) / total) * 100))
 })
+const receivedBytes = ref(0)
+const requestBytes = ref<number | undefined>()
+function onUploadProgress(value: number, received = 0, total?: number) {
+  progress.value = value
+  receivedBytes.value = received
+  requestBytes.value = total
+}
+const byteProgress = computed(() => `Передано ${(receivedBytes.value / 1048576).toFixed(1)} МБ${requestBytes.value ? ` из ${(requestBytes.value / 1048576).toFixed(1)} МБ` : ''}`)
 const error = ref('')
 const photo = ref<File | null>(null)
 const videos = ref<File[]>([])
@@ -83,6 +93,73 @@ const photoAnalysis = ref<PhotoAnalysis | null>(null)
 const videoChecks = ref<VideoCheck[]>([])
 const dragging = ref<'photo' | 'video' | null>(null)
 const created = ref<CreatedResult | null>(null)
+type PendingVideo = { file?: File; name: string; size: number; key: string; state: 'pending' | 'uploading' | 'done' | 'failed' }
+const remaining = ref<PendingVideo[]>([])
+const UPLOAD_JOURNAL = 'admin-v2-pending-videos'
+// The key must exist before the request is sent: if the response is lost we
+// retry with the same key and the server returns the object it already made.
+const CREATE_KEY = 'admin-v2-create-key'
+
+function createFingerprint(): string {
+  return [
+    form.company_id, form.project_id, form.customer_name.trim(), form.duration_years,
+    photo.value?.name, photo.value?.size,
+    ...videos.value.map((file) => `${file.name}:${file.size}`),
+  ].join('|')
+}
+
+function createKeyFor(fingerprint: string): string {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CREATE_KEY) || 'null') as
+      { key?: string; fingerprint?: string } | null
+    if (saved?.key && saved.fingerprint === fingerprint) return saved.key
+  } catch { /* private mode */ }
+  const key = crypto.randomUUID()
+  try { sessionStorage.setItem(CREATE_KEY, JSON.stringify({ key, fingerprint })) } catch { /* private mode */ }
+  return key
+}
+function persistUpload() {
+  try { sessionStorage.setItem(UPLOAD_JOURNAL, JSON.stringify({ created: created.value,
+    remaining: remaining.value.map(({ file, ...item }) => item) })) } catch { /* private mode */ }
+}
+try {
+  const saved = JSON.parse(sessionStorage.getItem(UPLOAD_JOURNAL) || 'null')
+  if (!editing.value && saved?.created?.id && Array.isArray(saved.remaining)) {
+    created.value = saved.created
+    remaining.value = saved.remaining.map((item: PendingVideo) => ({ ...item, state: item.state === 'done' ? 'done' : 'pending' }))
+  }
+} catch { /* invalid or unavailable journal */ }
+async function sendRemaining() {
+  if (!created.value) return
+  for (const item of remaining.value) {
+    if (item.state === 'done' || !item.file) continue
+    item.state = 'uploading'
+    persistUpload()
+    const data = new FormData()
+    data.append('videos', item.file)
+    try {
+      await upload(`/api/videos/ar-content/${created.value.id}/videos`, 'POST', data,
+        onUploadProgress, 120_000, item.key)
+      item.state = 'done'
+    } catch (cause) {
+      item.state = 'failed'
+      error.value = cause instanceof Error ? cause.message : 'Не удалось загрузить видео'
+    }
+    persistUpload()
+  }
+}
+async function retryRemaining() {
+  if (saving.value) return
+  saving.value = true
+  error.value = ''
+  try { await sendRemaining() } finally { saving.value = false }
+}
+function restoreFiles(event: Event) {
+  const selected = Array.from((event.target as HTMLInputElement).files || [])
+  for (const item of remaining.value) {
+    if (item.state !== 'done') item.file = selected.find((file) => file.name === item.name && file.size === item.size)
+  }
+}
 const lastContext = readLastContext()
 const form = reactive({
   company_id: lastContext.company_id,
@@ -260,6 +337,7 @@ const checklist = computed(() => [
 ])
 
 async function submit() {
+  if (saving.value || created.value) return
   error.value = ''
   if (!form.company_id || !form.project_id) {
     error.value = 'Выберите компанию и проект'
@@ -297,14 +375,14 @@ async function submit() {
       if (photo.value) {
         const data = new FormData()
         data.append('photo', photo.value)
-        await upload(`${base}/photo`, 'PATCH', data, (value) => { progress.value = value })
+        await upload(`${base}/photo`, 'PATCH', data, onUploadProgress)
         uploadDone.value += 1
         progress.value = 0
       }
       if (videos.value.length) {
         const first = new FormData()
         first.append('video', videos.value[0])
-        await upload(`${base}/video`, 'PATCH', first, (value) => { progress.value = value })
+        await upload(`${base}/video`, 'PATCH', first, onUploadProgress)
         uploadDone.value += 1
         progress.value = 0
 
@@ -316,7 +394,7 @@ async function submit() {
             `/api/videos/ar-content/${id.value}/videos`,
             'POST',
             extra,
-            (value) => { progress.value = value },
+            onUploadProgress,
           )
           uploadDone.value += 1
           progress.value = 0
@@ -339,28 +417,21 @@ async function submit() {
         `/api/companies/${form.company_id}/projects/${form.project_id}/ar-content`,
         'POST',
         data,
-        (value) => { progress.value = value },
+        onUploadProgress,
+        undefined,
+        createKeyFor(createFingerprint()),
       )
+      try { sessionStorage.removeItem(CREATE_KEY) } catch { /* private mode */ }
       uploadDone.value += 1
       progress.value = 0
 
-      const rest = videos.value.slice(1)
-      if (rest.length) {
-        const extra = new FormData()
-        rest.forEach((file) => extra.append('videos', file))
-        await upload(
-          `/api/videos/ar-content/${result.id}/videos`,
-          'POST',
-          extra,
-          (value) => { progress.value = value },
-        )
-        uploadDone.value += 1
-        progress.value = 0
-      }
-
-      saveLastContext()
       created.value = result
-      toast.success('AR-контент создан — QR-код готов к печати')
+      remaining.value = videos.value.slice(1).map((file) => ({ file, name: file.name, size: file.size,
+        key: crypto.randomUUID(), state: 'pending' as const }))
+      persistUpload()
+      saveLastContext()
+      await sendRemaining()
+      if (remaining.value.every((item) => item.state === 'done')) toast.success('AR-контент создан — QR-код готов к печати')
       await queryClient.invalidateQueries({ queryKey: ['ar-content'] })
     }
   } catch (cause) {
@@ -375,9 +446,19 @@ const createdPublicUrl = () => absoluteUrl(created.value?.public_link || '')
 const createdQrSvg = () => `/api/ar-content/${created.value?.id}/qr-code.svg`
 
 function startAnother() {
+  if (saving.value) return
+  remaining.value = []
+  sessionStorage.removeItem(UPLOAD_JOURNAL)
+  try { sessionStorage.removeItem(CREATE_KEY) } catch { /* private mode */ }
   created.value = null
   photo.value = null
   videos.value = []
+  // Customer details belong to the order that was just created; keeping them
+  // would silently copy one buyer's name and contacts onto the next portrait.
+  form.customer_name = ''
+  form.customer_phone = ''
+  form.customer_email = ''
+  form.duration_years = 30
   videoUrls.forEach((url) => URL.revokeObjectURL(url))
   videoUrls.length = 0
   videoChecks.value = []
@@ -392,6 +473,16 @@ function startAnother() {
 <template>
   <div>
     <section v-if="created" class="card creation-success">
+      <div v-if="remaining.length" class="card-body">
+        <p>Портрет и первое видео сохранены. QR-код готов.</p>
+        <p v-for="item in remaining" :key="item.key">{{ item.name }} — {{ { pending: 'Ожидает загрузки', uploading: 'Загружается', done: 'Загружено', failed: 'Ошибка — можно повторить' }[item.state] }}</p>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <template v-if="remaining.some(item => item.state !== 'done')">
+          <label>После обновления страницы выберите оставшиеся файлы повторно <input type="file" multiple accept="video/*" :disabled="saving" @change="restoreFiles" /></label>
+          <p v-if="saving" role="status">{{ byteProgress }} · {{ progress }}%</p>
+          <button class="button button-primary" :disabled="saving || !remaining.some(item => item.file && item.state !== 'done')" @click="retryRemaining">{{ saving ? 'Загрузка…' : 'Повторить оставшиеся загрузки' }}</button>
+        </template>
+      </div>
       <div class="card-header">
         <div><h2><CheckCircle2 :size="18" /> Материал создан</h2><p>Заказ {{ created.order_number }} — QR-код можно печатать прямо сейчас</p></div>
       </div>
@@ -413,7 +504,7 @@ function startAnother() {
           </div>
           <div class="row-actions">
             <RouterLink class="button button-secondary" :to="`/content/${created.id}`"><QrCode :size="15" /> Открыть карточку</RouterLink>
-            <button class="button button-ghost" type="button" @click="startAnother">Создать ещё</button>
+            <button class="button button-ghost" type="button" :disabled="saving" @click="startAnother">Создать ещё</button>
           </div>
         </div>
       </div>
@@ -564,7 +655,7 @@ function startAnother() {
               <span>
                 <Upload :size="15" />
                 {{ aggregateProgress < 100
-                  ? `Загрузка ${aggregateProgress}% · файл ${Math.min(uploadDone + 1, uploadTotal)} из ${uploadTotal}`
+                  ? `${byteProgress} · ${aggregateProgress}%`
                   : 'Обработка на сервере…' }}
               </span>
             </div>

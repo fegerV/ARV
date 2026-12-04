@@ -1,4 +1,5 @@
 from typing import List, Optional
+import asyncio
 from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -345,6 +346,23 @@ async def upload_videos(
             raise HTTPException(status_code=403, detail="Access denied to this AR content")
 
     # Resolve storage provider for the company
+    upload_key = request.headers.get("Idempotency-Key")
+    if upload_key:
+        import re
+        if len(videos) != 1 or not re.fullmatch(r"[a-zA-Z0-9_-]{16,64}", upload_key):
+            raise HTTPException(status_code=400, detail="Idempotency-Key requires one file and 16-64 safe characters")
+        existing = (await db.execute(select(Video).where(
+            Video.ar_content_id == content_uuid, Video.upload_key == upload_key,
+        ))).scalar_one_or_none()
+        if existing:
+            item = {name: getattr(existing, name) for name in (
+                "id", "video_url", "video_path", "preview_url", "duration", "width", "height",
+                "size_bytes", "mime_type", "status", "is_active", "rotation_type", "created_at", "updated_at",
+            )}
+            item.update(title=existing.filename, thumbnail_url=existing.preview_url)
+            return {"message": "Successfully uploaded 1 video(s)", "videos": [item],
+                    "ar_content": {"id": ar_content.id, "active_video_id": ar_content.active_video_id}}
+
     from app.core.storage_providers import get_provider_for_company
     from app.core.yandex_disk_provider import YandexDiskStorageProvider
 
@@ -395,6 +413,7 @@ async def upload_videos(
         # Create video record first to get ID
         video = Video(
             ar_content_id=content_uuid,
+            upload_key=upload_key,
             filename=upload_file.filename,
             status=VideoStatus.PROCESSING,
             rotation_type="none",
@@ -428,6 +447,8 @@ async def upload_videos(
 
             # Extract metadata from the local file
             metadata = await get_video_metadata(str(local_video_path))
+            from app.services.media_identity import fingerprint
+            checksum, media_size = await asyncio.to_thread(fingerprint, local_video_path)
 
             if is_yd:
                 # Upload to Yandex Disk
@@ -454,7 +475,7 @@ async def upload_videos(
             # Update video record
             video.video_path = db_video_path
             video.video_url = db_video_url
-            video.preview_url = db_video_url
+            # The thumbnail job owns preview_url; a video file is not an image.
             video.duration = (
                 int(metadata["duration"])
                 if metadata.get("duration") is not None
@@ -462,7 +483,8 @@ async def upload_videos(
             )
             video.width = metadata.get("width")
             video.height = metadata.get("height")
-            video.size_bytes = metadata.get("size_bytes")
+            video.size_bytes = media_size
+            video.checksum = checksum
             video.mime_type = metadata.get("mime_type")
 
             # If this is the first video, mark it as active.

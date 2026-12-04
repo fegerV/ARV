@@ -65,7 +65,16 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
+          set +e
+          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace 2>&1 | tee /tmp/android-gradle.log
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            { grep -E "error:|FAILURE:|What went wrong|e: |FAILED" /tmp/android-gradle.log || true; } \
+              | head -25 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -20 /tmp/android-gradle.log | while IFS= read -r line; do echo "::error::tail: $line"; done
+            exit "$status"
+          fi
 
       - name: Upload test and lint reports
         if: always()
@@ -93,6 +102,12 @@ jobs:
           name: app-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Build release APK (unsigned when no signing secrets)
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Check signing secrets
         id: signing
@@ -126,13 +141,13 @@ jobs:
           test -s release.keystore
           keytool -list -keystore release.keystore -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
 
-      - name: Build signed release AAB
+      - name: Build signed release APK and AAB
         if: steps.signing.outputs.has_signing == 'true'
         run: |
           set -euo pipefail
           cd android
           chmod +x gradlew
-          ./gradlew bundleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
 
       - name: Verify signed release AAB
         if: steps.signing.outputs.has_signing == 'true'
@@ -148,12 +163,29 @@ jobs:
             "https://github.com/google/bundletool/releases/download/${BUNDLETOOL_VERSION}/bundletool-all-${BUNDLETOOL_VERSION}.jar"
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
 
+      - name: Verify signed release APK
+        if: steps.signing.outputs.has_signing == 'true'
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          jarsigner -verify -certs "$APK"
+
       - name: Upload release AAB
         if: steps.signing.outputs.has_signing == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: app-release-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload signed release APK
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 90
 

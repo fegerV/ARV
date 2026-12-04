@@ -3,6 +3,15 @@ package ru.neuroimagen.arviewer.data.offline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -14,7 +23,21 @@ import java.io.IOException
  * Streams a complete file to a `.part` file and atomically renames it only
  * after size/checksum verification. Supports HTTP Range resume and cancellation.
  */
-class FullFileDownloader(private val client: OkHttpClient) {
+interface FileDownloader {
+    suspend fun download(
+        initialUrl: String,
+        target: File,
+        expectedSize: Long?,
+        expectedChecksum: String?,
+        part: File = File(target.parentFile, "${target.name}.part"),
+        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit = { _, _ -> },
+        isCancelled: () -> Boolean = { false },
+        refreshUrl: suspend () -> String? = { null },
+        maxAttempts: Int = 3,
+    ): Boolean
+}
+
+class FullFileDownloader(private val client: OkHttpClient) : FileDownloader {
 
     private sealed interface Outcome {
         /** Body completely written to the part file; safe to verify and publish. */
@@ -29,16 +52,16 @@ class FullFileDownloader(private val client: OkHttpClient) {
         data object Fatal : Outcome
     }
 
-    suspend fun download(
+    override suspend fun download(
         initialUrl: String,
         target: File,
         expectedSize: Long?,
         expectedChecksum: String?,
-        part: File = File(target.parentFile, "${target.name}.part"),
-        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit = { _, _ -> },
-        isCancelled: () -> Boolean = { false },
-        refreshUrl: suspend () -> String? = { null },
-        maxAttempts: Int = 3,
+        part: File,
+        onProgress: (bytesReceived: Long, totalBytes: Long?) -> Unit,
+        isCancelled: () -> Boolean,
+        refreshUrl: suspend () -> String?,
+        maxAttempts: Int,
     ): Boolean = withContext(Dispatchers.IO) {
         var url = initialUrl
         var refreshed = false
@@ -46,6 +69,7 @@ class FullFileDownloader(private val client: OkHttpClient) {
         var requests = 0
 
         downloadLoop@ while (requests < maxAttempts) {
+            currentCoroutineContext().ensureActive()
             if (isCancelled()) return@withContext false
 
             if (discardPartNext) {
@@ -73,6 +97,7 @@ class FullFileDownloader(private val client: OkHttpClient) {
 
             when (outcome) {
                 is Outcome.Written -> {
+                    currentCoroutineContext().ensureActive()
                     if (isCancelled()) return@withContext false
                     if (!OfflineFileStore.matches(part, expectedSize, expectedChecksum)) {
                         part.delete()
@@ -121,7 +146,25 @@ class FullFileDownloader(private val client: OkHttpClient) {
             .apply { if (offset > 0) header("Range", "bytes=$offset-") }
             .build()
 
-        client.newCall(request).execute().use { response ->
+        val call = client.newCall(request)
+        // Keep cancellation attached while a blocking response body is being read,
+        // not just until response headers arrive.
+        val cancellation = CoroutineScope(currentCoroutineContext()).launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { call.cancel() }
+        }
+        try {
+        val response = suspendCancellableCoroutine<Response> { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+                override fun onResponse(call: okhttp3.Call, response: Response) {
+                    continuation.resume(response) { _, value, _ -> value.close() }
+                }
+            })
+        }
+        response.use {
             when (response.code) {
                 401, 403 -> {
                     if (!canRefresh) return Outcome.Fatal
@@ -154,9 +197,12 @@ class FullFileDownloader(private val client: OkHttpClient) {
                 else -> return Outcome.Fatal
             }
         }
+        } finally {
+            cancellation.cancel()
+        }
     }
 
-    private fun write(
+    private suspend fun write(
         response: Response,
         part: File,
         startAt: Long,
@@ -173,6 +219,7 @@ class FullFileDownloader(private val client: OkHttpClient) {
                 val buffer = ByteArray(64 * 1024)
                 var received = startAt
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     if (isCancelled()) return Outcome.Fatal
                     val read = input.read(buffer)
                     if (read < 0) break

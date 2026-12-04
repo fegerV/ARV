@@ -8,7 +8,7 @@ import { toasts } from '@/composables/useFeedback'
   <Teleport to="body">
     <div class="toast-host" aria-live="polite">
       <TransitionGroup name="toast">
-        <div v-for="item in toasts" :key="item.id" class="toast" :class="item.kind" role="status">
+        <div v-for="item in toasts" :key="item.id" class="toast" :class="item.kind" :role="item.kind === 'error' ? 'alert' : 'status'">
           <CheckCircle2 v-if="item.kind === 'success'" :size="17" />
           <AlertCircle v-else-if="item.kind === 'error'" :size="17" />
           <Info v-else :size="17" />

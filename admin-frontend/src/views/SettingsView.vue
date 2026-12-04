@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 
 import PageHeader from '@/components/PageHeader.vue'
 import PageState from '@/components/PageState.vue'
-import { toast } from '@/composables/useFeedback'
+import { confirm, toast } from '@/composables/useFeedback'
 import { settingsSections, type SettingsField } from '@/data/settingsSchema'
 import { api } from '@/lib/api'
 import type { SettingsData } from '@/types'
@@ -32,6 +32,25 @@ watch(() => settingsQuery.data.value, (value) => {
 
 const section = computed(() => settingsSections.find((item) => item.key === active.value) || settingsSections[0])
 const dirty = computed(() => JSON.stringify(draft.value[active.value] ?? {}) !== JSON.stringify(settingsQuery.data.value?.[active.value] ?? {}))
+// Sections are saved one at a time, so a dirty section must be visible in the
+// navigation — otherwise the unsaved state disappears on the next click.
+const dirtySections = computed(() => new Set(settingsSections
+  .filter((item) => JSON.stringify(draft.value[item.key] ?? {}) !== JSON.stringify(settingsQuery.data.value?.[item.key] ?? {}))
+  .map((item) => item.key)))
+
+async function selectSection(key: string) {
+  if (key === active.value) return
+  if (dirty.value) {
+    const leave = await confirm({
+      title: 'Не сохранять изменения?',
+      message: `В разделе «${section.value.label}» есть несохранённые изменения. При переходе они будут потеряны.`,
+      confirmLabel: 'Не сохранять',
+    })
+    if (!leave) return
+    resetSection()
+  }
+  active.value = key
+}
 
 const save = useMutation({
   mutationFn: () => api(`/api/admin-v2/settings/${active.value}`, {
@@ -95,10 +114,12 @@ function resetSection() {
             :key="item.key"
             type="button"
             :class="{ active: active === item.key }"
-            @click="active = item.key"
+            :aria-current="active === item.key ? 'true' : undefined"
+            @click="selectSection(item.key)"
           >
             <component :is="item.icon" :size="18" />
             <span><strong>{{ item.label }}</strong><small>{{ item.description }}</small></span>
+            <span v-if="dirtySections.has(item.key) && active !== item.key" class="settings-dirty-dot" aria-label="Есть несохранённые изменения" />
           </button>
         </nav>
 

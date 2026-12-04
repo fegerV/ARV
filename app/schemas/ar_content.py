@@ -132,10 +132,13 @@ class ARContentWithLinks(BaseModel):
     customer_email: str | None = None
     duration_years: int | None = None
 
-    qr_code_url: str
-    photo_url: str
+    # These three are nullable columns: QR generation or media regeneration can
+    # legitimately leave them empty. Requiring a string here turned such rows
+    # into a 500 on the detail page instead of a page with missing media.
+    qr_code_url: str | None = None
+    photo_url: str | None = None
     thumbnail_url: str | None = None  # Thumbnail URL for photo preview
-    video_url: str
+    video_url: str | None = None
     views_count: int
     status: str
     created_at: datetime

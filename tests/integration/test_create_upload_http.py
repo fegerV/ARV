@@ -119,6 +119,18 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
         manifest = await client.get(f"/api/viewer/ar/{payload['public_link'].split('/')[-1]}/manifest")
         assert manifest.status_code == 200, manifest.text
         assert manifest.json()["manifest_version"] == "1"
+        import hashlib
+        assert manifest.json()["marker_checksum"] == hashlib.sha256(photo).hexdigest()
+        assert manifest.json()["video"]["video_checksum"] == hashlib.sha256(video).hexdigest()
+        assert manifest.json()["next_change_at"]
+        key = str(uuid4())
+        first_upload = await client.post(f"/api/videos/ar-content/{payload['id']}/videos",
+            files={"videos": ("extra.mp4", video, "video/mp4")}, headers={"Idempotency-Key": key})
+        assert first_upload.status_code == 200, first_upload.text
+        repeated = await client.post(f"/api/videos/ar-content/{payload['id']}/videos",
+            files={"videos": ("extra.mp4", video, "video/mp4")}, headers={"Idempotency-Key": key})
+        assert repeated.status_code == 200, repeated.text
+        assert repeated.json()["videos"][0]["id"] == first_upload.json()["videos"][0]["id"]
 
     async with factory() as session:
         content = await session.get(ARContent, payload["id"])
@@ -128,6 +140,9 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
             select(Video).where(Video.ar_content_id == content.id)
         )).scalars().first()
         assert video_row is not None
+        # A video file is not an image: until the thumbnail job runs there must
+        # be no preview_url, otherwise every admin <img> renders broken.
+        assert video_row.preview_url is None
         jobs = (await session.execute(
             select(MediaJob).where(MediaJob.video_id == video_row.id)
         )).scalars().all()
@@ -145,6 +160,63 @@ async def test_http_create_photo_video_qr_manifest_and_queue(qa_env, monkeypatch
         updated = await session.get(Video, video_row.id)
         assert job.status == "done"
         assert updated.preview_url == "/storage/preview.webp"
+
+
+@pytest.mark.asyncio
+async def test_retried_create_with_same_key_returns_the_same_object(qa_env, monkeypatch):
+    """A lost create response must not produce a second AR object."""
+    factory, _ = qa_env
+
+    async def fake_thumbnail(*args, **kwargs):
+        return {"status": "ready", "thumbnail_url": "/p.webp", "thumbnail_path": "/p_thumb.webp"}
+
+    monkeypatch.setattr(media_queue.thumbnail_service, "generate_video_thumbnail", fake_thumbnail)
+
+    photo = (Path(__file__).resolve().parents[2] / "test_data" / "valid_test_image.png").read_bytes()
+    video = (Path(__file__).resolve().parents[2] / "test_data" / "test_video.mp4").read_bytes()
+    key = "create-retry-0123456789abcdef"
+
+    def files():
+        return {
+            "photo_file": ("marker.png", photo, "image/png"),
+            "video_file": ("story.mp4", video, "video/mp4"),
+        }
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        first = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": key},
+        )
+        assert first.status_code in (200, 201), first.text
+
+        second = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": key},
+        )
+        assert second.status_code in (200, 201), second.text
+        assert second.json()["id"] == first.json()["id"]
+        assert second.json()["unique_id"] == first.json()["unique_id"]
+        assert second.json()["public_link"] == first.json()["public_link"]
+
+        rejected = await client.post(
+            "/api/companies/1/projects/1/ar-content",
+            data={"duration_years": "1", "auto_enhance": "false"},
+            files=files(),
+            headers={"Idempotency-Key": "too-short"},
+        )
+        assert rejected.status_code == 400, rejected.text
+
+    async with factory() as session:
+        contents = (await session.execute(select(ARContent))).scalars().all()
+        assert len(contents) == 1
+        assert contents[0].creation_key == key
+        videos = (await session.execute(select(Video))).scalars().all()
+        assert len(videos) == 1
 
 
 @pytest.mark.asyncio

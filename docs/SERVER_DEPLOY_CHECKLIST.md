@@ -1,5 +1,8 @@
 # Server deployment — entry point
 
+> 2026-12-03 integration update: see [integration report](INTEGRATION_2026_12_03.md) for the new media migration, manifest/status contracts, observed checks and outstanding gates. Production rollout remains NO-GO; earlier green runs do not certify the integrated PR head. Physical checks are not marked complete.
+
+
 Two supported production paths; pick exactly one (steps are not interchangeable):
 
 1. **systemd + Nginx + Python virtualenv** → [`DEPLOY_SYSTEMD_NGINX_VENV.md`](DEPLOY_SYSTEMD_NGINX_VENV.md).
