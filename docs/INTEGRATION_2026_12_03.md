@@ -283,6 +283,46 @@ pipeline, not a design proposal.
 A failed image load (deleted file, stale URL) now swaps in a neutral SVG
 placeholder via `onPreviewError` instead of the browser's broken-image glyph.
 
+## Admin v2 roles, tenants and destructive controls
+
+A disposable SQLite QA database was seeded with two companies, three roles
+(`admin`, `editor`, `user`) in each tenant, a super admin and a company-less
+account. All checks ran against the real SPA and API, not mocks.
+
+**Read/authorization matrix (HTTP):** a tenant user could not read another
+tenant's AR content, project list, videos, rotation or calendar — the API
+returned 403/404, and command-palette search, options and analytics contained
+only the caller's own rows. A company-less account received empty admin-v2
+aggregates and 403 on resource endpoints. `user` could not create content or
+projects; `editor` could not create companies or change settings; backup and
+settings endpoints remained super-admin-only. Cross-tenant writes (photo,
+rotation, video upload, project update, company delete) were all refused.
+
+**Browser matrix:** `e2e/admin-role-matrix.spec.ts` verifies the visible
+controls and router guards for `user`, `editor` and a tenant `admin`:
+read-only users see no create/edit/delete buttons and are redirected away from
+manage-only and super-admin pages; editors get content/project controls but no
+company/settings controls; a tenant admin sees only their own company.
+
+**Destructive controls:** `e2e/admin-destructive.spec.ts` clicks archive/delete
+for projects, companies, stories, videos, rotation schedules and notifications,
+checking the API state afterwards. Two defects were found and fixed:
+
+- A slow DELETE let a second click submit a second request (two `DELETE
+  /api/companies/4` calls were observed). Delete buttons on companies, projects
+  and notifications are now disabled while their mutation is pending.
+- Deleting the active video from the story detail page returned 409 forever
+  because the SPA omitted `force=true`, unlike the video library. The detail
+  action now detaches the video safely, as the library does.
+- The archived status printed a raw `archived` token; `StatusBadge` now has
+  localized `archived`/`revoked`/`expired`/`draft` labels and matching styles.
+
+Verification: `admin-ui-walkthrough` (1), `admin-role-matrix` (3) and
+`admin-destructive` (4) e2e tests are green; `npm run check`, `npm run test`
+(5) and `npm run build` are green. Backup creation/restore was deliberately
+not triggered because it touches real storage; Yandex Disk OAuth and physical
+acceptance remain out of scope for this local pass.
+
 ## Outstanding gates from the full brief
 
 The work above is not completion of every item in the brief:
