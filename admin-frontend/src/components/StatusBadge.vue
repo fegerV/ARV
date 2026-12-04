@@ -7,6 +7,8 @@ const labels: Record<string, string> = {
   active: 'Активно', ready: 'Готово', success: 'Успешно', uploaded: 'Загружено',
   inactive: 'Неактивно', pending: 'Ожидание', processing: 'Обработка', running: 'Выполняется',
   failed: 'Ошибка', error: 'Ошибка', low_quality: 'Низкое качество', no_backups: 'Нет копий',
+  archived: 'В архиве', draft: 'Черновик', revoked: 'Отозван', expired: 'Истёк',
+  scheduled: 'Запланировано', completed: 'Завершено',
 }
 </script>
 

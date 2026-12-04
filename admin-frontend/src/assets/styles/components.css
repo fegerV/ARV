@@ -51,7 +51,8 @@ textarea.field { min-height: 100px; resize: vertical; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .status-active,.status-ready,.status-success,.status-uploaded { background: rgba(15,159,110,.1); color: var(--positive); }
 .status-pending,.status-processing,.status-running { background: rgba(217,119,6,.11); color: var(--warning); }
-.status-failed,.status-error,.status-low_quality { background: rgba(220,63,79,.1); color: var(--danger); }
+.status-failed,.status-error,.status-low_quality,.status-revoked,.status-expired { background: rgba(220,63,79,.1); color: var(--danger); }
+.status-archived,.status-draft,.status-completed { background: var(--surface-soft); color: var(--muted); }
 
 .pagination-bar { display: flex; min-height: 60px; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 17px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .pagination-controls { display: flex; align-items: center; gap: 10px; }
