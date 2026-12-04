@@ -104,8 +104,8 @@ async function confirmRemove(item: NotificationItem) {
             <small>{{ item.type.replaceAll('_', ' ') }}</small>
           </div>
           <div class="table-actions">
-            <button v-if="!item.is_read" class="icon-button" aria-label="Отметить прочитанным" @click="markOne.mutate(item.id)"><Check :size="16" /></button>
-            <button class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(item)"><Trash2 :size="16" /></button>
+            <button v-if="!item.is_read" class="icon-button" :disabled="markOne.isPending.value || remove.isPending.value" aria-label="Отметить прочитанным" @click="markOne.mutate(item.id)"><Check :size="16" /></button>
+            <button class="icon-button danger-icon" :disabled="remove.isPending.value || markOne.isPending.value" aria-label="Удалить" @click="confirmRemove(item)"><Trash2 :size="16" /></button>
           </div>
         </article>
       </div>
