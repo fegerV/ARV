@@ -1,13 +1,10 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
+import { login } from './helpers'
 
 test('lost extra-video response survives reload without duplicating content or video', async ({ page }) => {
-  await page.goto('/admin/login')
-  await page.locator('#email').fill('admin@vertexar.com')
-  await page.locator('#password').fill('admin123')
-  await page.locator('form button[type="submit"], form input[type="submit"]').first().click()
-  await expect(page).toHaveURL(/\/admin-v2|\/admin\/?$/)
+  await login(page)
   const company = (await (await page.request.get('/api/admin-v2/options/companies')).json()).items[0]
   const project = (await (await page.request.get(`/api/admin-v2/options/projects?company_id=${company.id}`)).json()).items[0]
   await page.goto('/admin-v2/content/new')

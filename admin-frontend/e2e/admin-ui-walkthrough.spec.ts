@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { login } from './helpers'
 
 /**
  * Walks every Admin v2 route, clicks the safe controls on
@@ -22,14 +23,6 @@ const ROUTES: Array<{ path: string; heading: string | RegExp }> = [
   { path: '/admin-v2/settings', heading: 'Настройки' },
   { path: '/admin-v2/does-not-exist', heading: 'Страница не найдена' },
 ]
-
-async function login(page: Page) {
-  await page.goto('/admin/login')
-  await page.locator('#email, input[name="username"]').first().fill('admin@vertexar.com')
-  await page.locator('#password, input[name="password"]').first().fill('admin123')
-  await page.locator('form button[type="submit"], form input[type="submit"]').first().click()
-  await expect(page).toHaveURL(/\/admin-v2|\/admin\/?$/)
-}
 
 test('every admin page renders, and its controls respond', async ({ page }) => {
   const problems: string[] = []
