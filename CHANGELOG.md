@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Final stabilization (2026-12-17) — PR #127, SHA `454559d`
+
+- Backend: 667 tests passed (12 skipped) on Python 3.11 with `.env.test`.
+  Media, idempotency, security, scheduling, manifest and migration tests green.
+- Admin v2 (Vue 3): `vue-tsc -b` and `vite build` pass; assets emitted to
+  `static/admin-v2`.
+- Media: atomic staged upload keeps the previous working file as backup until
+  commit; idempotent create/replace; backfill reports processed/updated/skipped/errors.
+- Storage: tenant media served only through signed `/storage/...` URLs; Nginx
+  `auth_request` gate retained; legacy unsigned links rejected.
+- Android, iOS, physical-device and production backup/restore checks are not
+  claimed here; see the integration report.
+
 ### Integration candidate (2026-12-03)
 
 - Integrate V-Portal 1.1.1 acceptance with main/PR #126; retain legacy admin.

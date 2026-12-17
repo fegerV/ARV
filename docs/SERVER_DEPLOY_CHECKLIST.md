@@ -20,6 +20,29 @@ until cutover, and keep legacy `/admin` enabled during and after rollout.
 Do not change the production server as part of development/testing; deploy only
 after the full checklist passes on a staged environment.
 
+## Rollback quick reference
+
+If a deploy must be reverted, do it in this order; do not improvise.
+
+1. Stop new traffic: point Nginx upstream back to the previous release or
+   re-enable maintenance mode; keep the database untouched.
+2. Restore code: `git checkout <previous-tag>` (or redeploy the previous image tag)
+   and rebuild Admin v2 assets (`npm ci && npm run build`) if the rollback spans
+   the frontend.
+3. Database: do NOT downgrade past the last common migration without a tested
+   plan. If a migration was applied, run `alembic downgrade <target>` only after
+   a backup; prefer restoring the pre-deploy DB dump (`deploy/backup/restore.sh`)
+   into a fresh database and switching `DATABASE_URL`.
+4. Media/storage: restore the pre-deploy storage volume from backup; verify QR
+   codes and media URLs still resolve (signed URLs are path-bound, so old links
+   keep working as long as the files return).
+5. Android: never change `applicationId`, QR format or signing key; a server
+   rollback does not require an app update. If an app update shipped, publish the
+   previous APK/AAB only through the store, not a side channel.
+6. Post-rollback checks: `/api/health`, admin login, one manifest fetch, one QR
+   scan, one video playback; confirm no 5xx in logs for 15 minutes.
+7. Record the rollback in the release ticket with SHA, time and reason.
+
 ## Release evidence — 2026-12-01
 
 [PR #126](https://github.com/fegerV/ARV/pull/126) completed automated stabilization

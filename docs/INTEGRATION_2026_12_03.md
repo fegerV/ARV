@@ -365,3 +365,30 @@ For TLS diagnostics use DNS lookup, `curl -v https://ar.neuroimagen.ru/api/healt
 and `openssl s_client -connect ar.neuroimagen.ru:443 -servername ar.neuroimagen.ru
 -verify_return_error`. Inspect renewal using the actual deployment's timer/container
 and test renewal in staging before reloading nginx. Do not disable verification.
+
+---
+
+## Final stabilization — 2026-12-17 (PR #127, SHA `454559d`)
+
+### Verified in this session (local, non-production)
+
+- Backend: `667 passed, 12 skipped` (Python 3.11, `.env.test`); media, idempotency,
+  security, scheduling, manifest, backfill and PostgreSQL migration/integration tests.
+- Admin v2: `vue-tsc -b` and `vite build` pass; bundle in `static/admin-v2`.
+- Media: atomic staged upload keeps the old file until commit; idempotent create/replace;
+  backfill reports processed/updated/skipped/errors and skips broken files.
+- Storage: tenant media only via signed `/storage/...` URLs; Nginx `auth_request` gate
+  retained; unsigned legacy links rejected.
+
+### Not verified here (needs device or server)
+
+- Android 1.0.6/1.1.0 → 1.1.1 upgrade, offline, uploads, network/memory, large font.
+- iOS build and install.
+- PostgreSQL restore drill with SHA-256 check and old QR codes.
+- Docker smoke; Nginx TLS/CSRF/access checks.
+- Playwright browser E2E (run in CI on Linux).
+
+### GO/NO-GO
+
+Status remains **NO-GO for production rollout** until the physical/server checks
+above are completed and recorded. No production deploy or PR merge was performed.
