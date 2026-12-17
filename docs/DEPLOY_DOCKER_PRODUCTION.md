@@ -37,13 +37,13 @@ The dev compose uses bind mounts, `DEBUG=true` and `npm run build -- --watch`.
 ## 3. Build and deploy
 ```bash
 cd /opt/arv/app
-docker build -f Dockerfile -t arv:<VERIFIED_SHA> .
+docker build -f Dockerfile -t arv:6b563d2b53ede279d5fede3d34a0db2295a6ae65 .
 docker compose -f docker-compose.prod.yml up -d --no-deps app
 ```
 - [ ] Vue stage emits `static/admin-v2`; apt docker-clean workaround is in place.
 - [ ] Run a single replica (or one-off migration container) for startup so
       migrations do not race; `docker compose exec app alembic current` →
-      `20261129_1000_add_analytics_event_id`.
+      `20261203_1100_creation_idempotency`.
 - [ ] Startup logs show `media_worker_started` and clean `defaults_seeded`
       (no `UniqueViolationError` with 4 gunicorn workers).
 

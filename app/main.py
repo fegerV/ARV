@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, ORJSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -208,13 +208,9 @@ configure_logging()
 # Initialize logger after logging is configured
 logger = structlog.get_logger()
 
-try:
-    import orjson as _orjson  # noqa: F401
-except ImportError:
-    DEFAULT_JSON_RESPONSE = JSONResponse
-    logger.warning("orjson_unavailable", fallback="JSONResponse")
-else:
-    DEFAULT_JSON_RESPONSE = ORJSONResponse
+# orjson removed: unpatched CVEs (PYSEC-2026-4403..4406), no fixed release.
+# Standard JSONResponse (stdlib json via FastAPI's jsonable_encoder) is used.
+DEFAULT_JSON_RESPONSE = JSONResponse
 
 # Disable OpenAPI docs in production (security best-practice)
 _docs_url = None if settings.is_production else "/docs"

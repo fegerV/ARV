@@ -132,7 +132,7 @@ def clear_auth_cookies(response: Response) -> None:
     response.delete_cookie("csrf_token", path="/", samesite=_cookie_samesite())
 
 @router.post("/login", response_model=Token)
-@rate_limit("10/minute")
+@rate_limit("30/minute")
 async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
@@ -237,7 +237,7 @@ async def login(
     }
 
 @router.post("/login-form", response_class=HTMLResponse)
-@rate_limit("10/minute")
+@rate_limit("30/minute")
 async def login_form(
     request: Request,
     username: str = Form(...),

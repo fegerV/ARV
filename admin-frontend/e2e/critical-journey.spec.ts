@@ -36,7 +36,7 @@ test('administrator cycle: login → create → QR → manifest → new story �
   await page.locator('input[type="file"][accept="image/jpeg,image/png"]').setInputFiles(photoPath)
   await expect(page.locator('.upload-zone').first().locator('strong')).toContainText('valid_test_image.png')
   await page.locator('input[type="file"][accept="video/mp4,video/webm,video/quicktime"][multiple]').setInputFiles(videoPath)
-  await expect(page.locator('.media-check strong')).toContainText('test_video.mp4')
+  await expect(page.getByTestId('video-check-name')).toContainText('test_video.mp4')
   await expect(page.locator('.text-error')).toHaveCount(0)
 
   await page.locator('input[placeholder="Необязательно"]').fill('Playwright QA')

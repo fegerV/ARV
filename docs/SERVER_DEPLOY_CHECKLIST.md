@@ -54,7 +54,7 @@ without modifying production. Candidate:
 - [Production image, fresh DB, drained queue, backup/restore, previous-schema upgrade and preserved media passed](https://github.com/fegerV/ARV/actions/runs/46534260294).
 - [Android tests, lint, signed APK/AAB and signature validation passed](https://github.com/fegerV/ARV/actions/runs/46533039759) on `35a002cb011f83453ea404d333e6e4a22874df84`; Android source is unchanged in the candidate. Final checks/builds are available from the PR.
 
-Migration head is `20261201_1000_nullable_vs_legacy`. It preserves legacy
+Migration head is `20261203_1100_creation_idempotency`. It preserves legacy
 schedule data and permits current ORM inserts; do not replace migration-based
 verification with `create_all`. The populated-schema regression and authenticated
 Docker API smoke both verified creating/editing schedules on PostgreSQL.

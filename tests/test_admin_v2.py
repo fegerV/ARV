@@ -51,7 +51,7 @@ def _request(path: str = "/admin-v2/settings") -> Request:
 
 def test_admin_v2_routes_are_mounted_before_spa_fallback():
     from app.main import DEFAULT_JSON_RESPONSE, app
-    from fastapi.responses import JSONResponse, ORJSONResponse
+    from fastapi.responses import JSONResponse
 
     paths = set(app.openapi()["paths"])
 
@@ -60,7 +60,7 @@ def test_admin_v2_routes_are_mounted_before_spa_fallback():
     assert "/api/admin-v2/analytics" in paths
     assert "/api/admin-v2/settings/{section}" in paths
     assert any(getattr(route, "path", None) == "/admin-v2/{path:path}" for route in app.routes)
-    assert DEFAULT_JSON_RESPONSE in {JSONResponse, ORJSONResponse}
+    assert DEFAULT_JSON_RESPONSE is JSONResponse
 
 
 @pytest.mark.asyncio

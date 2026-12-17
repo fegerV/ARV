@@ -616,7 +616,7 @@ function startAnother() {
             <div v-for="(check, index) in videoChecks" :key="`${check.name}-${index}`" class="media-check">
               <div class="media-check-head">
                 <video v-if="check.preview" class="check-video" :src="check.preview" muted preload="metadata" />
-                <strong>{{ check.name }}</strong>
+                <strong data-testid="video-check-name">{{ check.name }}</strong>
                 <button type="button" class="icon-button danger-icon" aria-label="Убрать видео" @click="removeVideo(index)"><Trash2 :size="14" /></button>
               </div>
               <span v-if="check.metadata">
