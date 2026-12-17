@@ -144,6 +144,48 @@ class MainViewModelTest {
     }
 
     @Test
+    fun `story update keeps user name favorite and added date`() = runTest {
+        val uniqueId = "story-update"
+        val root = temporaryFolder.newFolder("vm-update")
+        val store = SavedCodeStore(File(root, "saved_codes.json"))
+        store.save(
+            ru.neuroimagen.arviewer.data.offline.SavedCode(
+                uniqueId = uniqueId,
+                displayName = "My story",
+                orderNumber = "42",
+                publicLink = "https://ar.neuroimagen.ru/view/$uniqueId",
+                addedAtMillis = 111L,
+                isFavorite = true,
+                status = ru.neuroimagen.arviewer.data.offline.DownloadStatus.READY,
+            ),
+        )
+        // A schedule change selects a new video revision for the same AR story.
+        val updated = sampleManifest(uniqueId).copy(
+            markerRevision = "m1",
+            video = sampleManifest(uniqueId).video.copy(videoRevision = "v2"),
+        )
+        val offline = FakeOfflineRepository(EnsureResult.Ready(verified(updated)))
+        val viewModel = viewModel(
+            FakeManifestLoader { _, _ -> Result.success(updated) },
+            offline,
+            savedCodes = store,
+        )
+
+        viewModel.prepare(uniqueId, downloadOnly = true, forceDownload = true)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value is MainViewModel.UiState.Downloaded)
+        assertTrue("explicit update must force a new generation", offline.lastForce == true)
+        assertEquals(updated, offline.lastManifest)
+        val saved = store.find(uniqueId)!!
+        assertEquals("My story", saved.displayName)
+        assertTrue(saved.isFavorite)
+        assertEquals(111L, saved.addedAtMillis)
+        assertEquals(ru.neuroimagen.arviewer.data.offline.DownloadStatus.READY, saved.status)
+        assertTrue(saved.lastUpdatedAtMillis >= 111L)
+    }
+
+    @Test
     fun `retry reuses the last id and offline mode skips the network`() = runTest {
         var attempts = 0
         val loader = FakeManifestLoader { _, _ ->
@@ -230,13 +272,17 @@ class MainViewModelTest {
     private fun verified(manifest: ViewerManifest) =
         OfflinePackageVerifier.Verified(manifest, File("marker.bin"), File("video.mp4"))
 
-    private fun viewModel(loader: ManifestLoader, offline: OfflineContentRepository): MainViewModel {
+    private fun viewModel(
+        loader: ManifestLoader,
+        offline: OfflineContentRepository,
+        savedCodes: SavedCodeStore? = null,
+    ): MainViewModel {
         val root = temporaryFolder.newFolder("vm-${System.nanoTime()}")
         return MainViewModel(
             repository = loader,
             offline = offline,
             verifier = OfflinePackageVerifier(OfflineFileStore(root)),
-            savedCodes = SavedCodeStore(File(root, "saved_codes.json")),
+            savedCodes = savedCodes ?: SavedCodeStore(File(root, "saved_codes.json")),
             gson = Gson(),
             crashLogger = FakeCrashLogger(),
             ioDispatcher = dispatcher,
@@ -276,6 +322,7 @@ class MainViewModelTest {
         private val state = MutableStateFlow(DownloadProgress())
         var ensureCalls = 0
         var lastForce: Boolean? = null
+        var lastManifest: ViewerManifest? = null
 
         override fun progress(uniqueId: String): StateFlow<DownloadProgress> = state
 
@@ -286,6 +333,7 @@ class MainViewModelTest {
         ): EnsureResult {
             ensureCalls++
             lastForce = force
+            lastManifest = manifest
             state.value = DownloadProgress(stage = DownloadStage.VERIFYING)
             return pending?.await() ?: result!!
         }

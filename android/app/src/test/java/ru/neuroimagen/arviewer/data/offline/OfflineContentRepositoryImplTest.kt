@@ -302,6 +302,126 @@ class OfflineContentRepositoryImplTest {
         assertTrue("an interrupted atomic write must stay recoverable", backup.isFile)
     }
 
+    @Test
+    fun `110 flat package is promoted from legacy cache and reused without downloads`() = runTest {
+        val setup = Setup(temporaryFolder.newFolder("upgrade-110"))
+        val marker = setup.markerBytes
+        val video = "legacy-110-video".toByteArray()
+        val manifest = setup.manifest("r1", marker, video)
+        // 1.1.0 layout: no manifest.json, flat revision-keyed files in the package dir.
+        val flatMarker = setup.files.markerFile("id", "r1").apply { writeBytes(marker) }
+        val flatVideo = setup.files.videoFile("id", "r1").apply { writeBytes(video) }
+        val preview = setup.files.previewFile("id", "r1").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        assertFalse(setup.files.manifestFile("id").exists())
+
+        val cache = temporaryFolder.newFolder("legacy-110-cache")
+        val cacheFile = File(cache, "id.json")
+        cacheFile.writeText(com.google.gson.Gson().toJson(manifest))
+        // 1.1.0 kept the only manifest in cacheDir, possibly older than the 24h TTL.
+        cacheFile.setLastModified(1000L)
+        val verifier = OfflinePackageVerifier(setup.files, legacyManifestDirectory = cache)
+
+        var downloads = 0
+        val repo = OfflineContentRepositoryImpl(
+            files = setup.files,
+            downloader = object : FileDownloader {
+                override suspend fun download(
+                    initialUrl: String,
+                    target: File,
+                    expectedSize: Long?,
+                    expectedChecksum: String?,
+                    part: File,
+                    onProgress: (Long, Long?) -> Unit,
+                    isCancelled: () -> Boolean,
+                    refreshUrl: suspend () -> String?,
+                    maxAttempts: Int,
+                ): Boolean {
+                    downloads++
+                    return false
+                }
+            },
+            verifier = verifier,
+            previews = setup.previews,
+            refreshManifest = { null },
+        )
+
+        val result = repo.ensureReady(manifest, "id")
+        assertTrue(result is EnsureResult.Ready)
+        assertTrue((result as EnsureResult.Ready).fromCache)
+        assertEquals("upgrade must not re-download verified media", 0, downloads)
+        assertNotNull("promotion writes a durable manifest", setup.files.readManifest("id"))
+        assertEquals(null, setup.files.readManifest("id")?.localGeneration)
+        assertEquals(marker.toList(), flatMarker.readBytes().toList())
+        assertEquals(video.toList(), flatVideo.readBytes().toList())
+        assertTrue("existing 1.1.0 preview is kept", preview.isFile)
+
+        // The legacy cache is disposable once the durable manifest exists.
+        cacheFile.delete()
+        val durableOnly = OfflinePackageVerifier(setup.files)
+        assertNotNull(durableOnly.verifiedPackage("id"))
+        val again = OfflineContentRepositoryImpl(
+            files = setup.files,
+            downloader = object : FileDownloader {
+                override suspend fun download(
+                    initialUrl: String, target: File, expectedSize: Long?, expectedChecksum: String?,
+                    part: File, onProgress: (Long, Long?) -> Unit, isCancelled: () -> Boolean,
+                    refreshUrl: suspend () -> String?, maxAttempts: Int,
+                ): Boolean = error("Must not download after promotion")
+            },
+            verifier = durableOnly,
+            previews = setup.previews,
+            refreshManifest = { null },
+        )
+        assertTrue(again.ensureReady(manifest, "id") is EnsureResult.Ready)
+    }
+
+    @Test
+    fun `106 cache without durable files is ignored and a fresh package is downloaded`() = runTest {
+        val root = temporaryFolder.newFolder("upgrade-106")
+        val files = OfflineFileStore(root)
+        val cache = temporaryFolder.newFolder("legacy-106-cache")
+        // Exact 1.0.6 manifest JSON: no revisions, sizes or checksums.
+        File(cache, "id.json").writeText(
+            """{"manifest_version":"1.0","unique_id":"id","order_number":"42",
+               "marker_image_url":"https://example.com/marker.jpg",
+               "photo_url":"https://example.com/photo.jpg",
+               "video":{"id":1,"title":"Demo","video_url":"https://example.com/video.mp4"},
+               "expires_at":"2099-01-01T00:00:00","status":"active"}""".trimIndent(),
+        )
+        val verifier = OfflinePackageVerifier(files, legacyManifestDirectory = cache)
+        assertTrue("1.0.6 had no persistent package to promote", verifier.verifiedPackage("id") == null)
+        assertFalse("promotion must not write a manifest without verified files", files.manifestFile("id").exists())
+
+        val setup = Setup(root)
+        val marker = setup.markerBytes
+        val video = "new-video".toByteArray()
+        val manifest = setup.manifest("r1", marker, video)
+        var downloads = 0
+        val repo = OfflineContentRepositoryImpl(
+            files = files,
+            downloader = object : FileDownloader {
+                override suspend fun download(
+                    initialUrl: String, target: File, expectedSize: Long?, expectedChecksum: String?,
+                    part: File, onProgress: (Long, Long?) -> Unit, isCancelled: () -> Boolean,
+                    refreshUrl: suspend () -> String?, maxAttempts: Int,
+                ): Boolean {
+                    downloads++
+                    target.writeBytes(if (target.name.startsWith("marker_")) marker else video)
+                    return true
+                }
+            },
+            verifier = verifier,
+            previews = setup.previews,
+            refreshManifest = { null },
+        )
+
+        val result = repo.ensureReady(manifest, "id")
+        assertTrue(result is EnsureResult.Ready)
+        assertEquals(2, downloads)
+        assertNotNull(verifier.verifiedPackage("id"))
+        assertTrue("1.0.6 cache is left untouched for rollback", File(cache, "id.json").isFile)
+    }
+
     private class Setup(root: File) {
         val files = OfflineFileStore(root)
         val leases = PlaybackLeases()
