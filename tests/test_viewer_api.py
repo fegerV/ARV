@@ -44,6 +44,21 @@ def test_manifest_etag_tracks_only_playback_relevant_fields():
     assert _manifest_headers(new_story, "HIT")["ETag"] != headers["ETag"]
 
 
+def _assert_signed_media_url(url: str, expected_path: str):
+    """Assert *url* points at *expected_path* with a valid storage signature."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from app.utils.signed_urls import verify_storage_signature
+
+    parts = urlsplit(url)
+    assert parts.path == expected_path
+    query = parse_qs(parts.query)
+    assert "exp" in query and "sig" in query
+    assert verify_storage_signature(
+        expected_path[len("/storage/"):], query["exp"][0], query["sig"][0]
+    )
+
+
 def test_viewer_helper_functions_cover_expected_cases():
     from app.api.routes import viewer
 
@@ -52,8 +67,14 @@ def test_viewer_helper_functions_cover_expected_cases():
     assert viewer._parse_demo_index("demo_6") is None
     assert viewer._parse_demo_index("abc") is None
 
-    assert viewer._absolute_url("/storage/demo/file.jpg").endswith("/storage/demo/file.jpg")
-    assert viewer._absolute_url("storage/demo/file.jpg").endswith("/storage/demo/file.jpg")
+    from urllib.parse import urlsplit
+
+    signed_a = viewer._absolute_url("/storage/demo/file.jpg")
+    signed_b = viewer._absolute_url("storage/demo/file.jpg")
+    assert urlsplit(signed_a).path.endswith("/storage/demo/file.jpg")
+    assert urlsplit(signed_b).path.endswith("/storage/demo/file.jpg")
+    _assert_signed_media_url(signed_a, "/storage/demo/file.jpg")
+    _assert_signed_media_url(signed_b, "/storage/demo/file.jpg")
     assert viewer._absolute_url("https://cdn.example.com/file.jpg") == "https://cdn.example.com/file.jpg"
 
     # ARV-004: the proxy URL must be HMAC-signed so it cannot be forged.
@@ -107,8 +128,15 @@ async def test_demo_manifest_is_built_from_storage_files(monkeypatch):
     assert response.headers["X-Manifest-Version"] == viewer.VIEWER_MANIFEST_VERSION
     assert response.headers["X-Cache"] == "DEMO"
     assert '"unique_id":"demo_1"' in payload
-    assert '"marker_image_url":"https://example.test/storage/Demo/demo_1/marker.jpg"' in payload
-    assert '"video_url":"https://example.test/storage/Demo/demo_1/video.mp4"' in payload
+    import json
+
+    data = json.loads(payload)
+    _assert_signed_media_url(
+        data["marker_image_url"], "/storage/Demo/demo_1/marker.jpg"
+    )
+    _assert_signed_media_url(
+        data["video"]["video_url"], "/storage/Demo/demo_1/video.mp4"
+    )
 
 
 @pytest.mark.asyncio
@@ -160,7 +188,10 @@ async def test_demo_list_returns_marker_urls_from_storage(monkeypatch):
     assert response["demos"][0]["marker_image_url"] is None
     assert response["demos"][1]["unique_id"] == "demo_2"
     assert response["demos"][1]["title"].endswith("2")
-    assert response["demos"][1]["marker_image_url"] == "https://example.test/storage/Demo/demo_2/marker.png"
+    _assert_signed_media_url(
+        response["demos"][1]["marker_image_url"],
+        "/storage/Demo/demo_2/marker.png",
+    )
 
 
 @pytest.mark.asyncio
@@ -243,12 +274,13 @@ async def test_get_viewer_landing_data_returns_absolute_urls(monkeypatch):
 
     result = await viewer.get_viewer_landing_data(ar_content.unique_id, db)
 
-    assert result == {
-        "photo_url": "https://example.test/storage/photos/marker.jpg",
-        "preview_url": "https://example.test/storage/photos/marker.jpg",
-        "video_url": "https://example.test/storage/videos/clip.mp4",
-        "order_number": "ORD-101",
-    }
+    assert result["order_number"] == "ORD-101"
+    assert set(result) == {"photo_url", "preview_url", "video_url", "order_number"}
+    _assert_signed_media_url(result["photo_url"], "/storage/photos/marker.jpg")
+    _assert_signed_media_url(result["preview_url"], "/storage/photos/marker.jpg")
+    _assert_signed_media_url(result["video_url"], "/storage/videos/clip.mp4")
+    assert result["photo_url"].startswith("https://example.test/")
+    assert result["video_url"].startswith("https://example.test/")
 
 
 @pytest.mark.asyncio
@@ -350,11 +382,22 @@ async def test_build_manifest_returns_payload_and_updates_rotation(monkeypatch):
     assert '"unique_id":"' + unique_id + '"' in payload
     assert '"order_number":"ORD-11"' in payload
     assert '"selection_source":"rotation"' in payload
-    assert '"video_url":"https://example.test/storage/videos/clip.mp4"' in payload
+    import json
+
+    manifest_data = json.loads(payload)
+    _assert_signed_media_url(
+        manifest_data["video"]["video_url"], "/storage/videos/clip.mp4"
+    )
+    _assert_signed_media_url(
+        manifest_data["video"]["thumbnail_url"],
+        "/storage/videos/clip-preview.jpg",
+    )
+    _assert_signed_media_url(
+        manifest_data["marker_image_url"], "/storage/photos/marker.jpg"
+    )
     # Sequential/cyclic rotation advances state; caching this response would
     # replay the old step, so it is invalidated and never stored.
     assert seen == {"rotation_updates": 1, "recorded": 1, "cached": 0, "invalidated": 1}
-    import json
     first = json.loads(payload)
     assert first["marker_revision"] == "a" * 64
     assert first["marker_checksum"] == "a" * 64

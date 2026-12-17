@@ -104,6 +104,13 @@ from app.utils.ar_content import (
     save_uploaded_file,
     validate_photo_file,
 )
+from app.utils.atomic_media import (
+    content_media_lock,
+    stage_upload,
+    verify_staged_image,
+    verify_staged_video,
+)
+from app.utils.signed_urls import sign_media_url
 from app.core.storage_providers import get_provider_for_company
 from app.api.deps_authz import (
     require_company_access,
@@ -165,27 +172,57 @@ async def validate_company_project(company_id: int, project_id: int, db: AsyncSe
     return company, project
 
 
-async def get_ar_content_or_404(content_id: int, db: AsyncSession, load_relations: bool = False) -> ARContent:
+async def get_ar_content_or_404(
+    content_id: int,
+    db: AsyncSession,
+    load_relations: bool = False,
+    lock: bool = False,
+) -> ARContent:
     """Get AR content by ID or raise 404.
     
     Args:
         content_id: The AR content ID
         db: Database session
         load_relations: If True, load company and project relationships
+        lock: If True, take a row lock (PostgreSQL) to serialize media edits
     """
     if load_relations:
         stmt = select(ARContent).options(
             selectinload(ARContent.company),
             selectinload(ARContent.project)
         ).where(ARContent.id == content_id)
+        if lock:
+            stmt = stmt.with_for_update()
         result = await db.execute(stmt)
         content = result.scalar_one_or_none()
+    elif lock:
+        stmt = select(ARContent).where(ARContent.id == content_id).with_for_update()
+        content = (await db.execute(stmt)).scalar_one_or_none()
     else:
         content = await db.get(ARContent, content_id)
     
     if not content:
         raise HTTPException(status_code=404, detail="AR content not found")
     return content
+
+
+async def _remove_replaced_file(old_path: str | None, new_path: Path, storage_path: Path) -> None:
+    """Delete the previous media file after its replacement was committed."""
+    if not old_path:
+        return
+    try:
+        old = Path(old_path).resolve()
+        new = new_path.resolve()
+        if old == new:
+            return
+        old.relative_to(storage_path.resolve())
+    except Exception:
+        return
+    if old.is_file():
+        try:
+            await asyncio.to_thread(old.unlink)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("replaced_media_cleanup_failed", path=str(old), error=str(exc))
 
 
 async def generate_order_number(project_id: int, db: AsyncSession) -> str:
@@ -1081,8 +1118,8 @@ async def regenerate_media(
     # Return success response
     return {
         "status": "completed",
-        "thumbnail_url": ar_content.thumbnail_url,
-        "marker_url": ar_content.marker_url,
+        "thumbnail_url": sign_media_url(ar_content.thumbnail_url),
+        "marker_url": sign_media_url(ar_content.marker_url),
         "marker_status": ar_content.marker_status,
         "marker_metadata": ar_content.marker_metadata
     }
@@ -1456,80 +1493,119 @@ async def update_ar_content_photo(
     current_user: User = Depends(require_permission("content.manage")),
 ):
     """Replace the photo for AR content and re-generate dependent assets (thumbnail, marker)."""
-    # Validate company and project relationship
-    await validate_company_project(company_id, project_id, db)
+    validate_photo_file(photo)
 
-    # Get AR content with relations
-    ar_content = await get_ar_content_or_404(content_id, db, load_relations=True)
-
-    # Verify it belongs to the specified company and project
-    if ar_content.company_id != company_id or ar_content.project_id != project_id:
-        raise HTTPException(status_code=404, detail="AR content not found in specified project")
-
-    # Get storage path
     from app.utils.ar_content import get_ar_content_storage_path
-    from app.core.storage_providers import get_provider_for_company
-    storage_path = await get_ar_content_storage_path(ar_content, db)
-    storage_path.mkdir(parents=True, exist_ok=True)
-    provider = await get_provider_for_company(ar_content.company)
-
-    # Save new photo
-    photo_filename = f"photo{Path(photo.filename).suffix}"
-    photo_path = storage_path / photo_filename
-    await save_uploaded_file(photo, photo_path)
-
-    # Resolve URL depending on provider
-    if provider and hasattr(provider, 'save_file'):
-        from app.core.yandex_disk_provider import YandexDiskStorageProvider
-        if isinstance(provider, YandexDiskStorageProvider):
-            from app.utils.slug_utils import generate_slug
-            from app.utils.ar_content import sanitize_filename
-            project_slug = generate_slug(ar_content.project.name) if ar_content.project else f"Project_{project_id}"
-            order_folder = sanitize_filename(ar_content.order_number, max_length=50)
-            yd_relative_prefix = f"{project_slug}/{order_folder}"
-            yd_ref = await provider.save_file(str(photo_path), f"{yd_relative_prefix}/{photo_filename}")
-            photo_url_val = yd_ref or provider.get_public_url(f"{yd_relative_prefix}/{photo_filename}")
-        else:
-            photo_url_val = build_public_url(photo_path, provider=provider)
-    else:
-        photo_url_val = build_public_url(photo_path)
-
-    # Update database
-    ar_content.photo_path = str(photo_path)
-    ar_content.photo_url = photo_url_val
     from app.services.media_identity import fingerprint
-    ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(fingerprint, photo_path)
 
-    # (Best-effort) regenerate thumbnail
-    try:
-        thumbnail_result = await thumbnail_service.generate_image_thumbnail(
-            image_path=str(photo_path),
-            storage_path=storage_path,
-            company_id=company_id,
+    async with content_media_lock(content_id):
+        # Validate company and project relationship inside the lock so a
+        # concurrent replacement cannot open a stale SQLite transaction.
+        await validate_company_project(company_id, project_id, db)
+        # Get AR content with relations and lock the row on PostgreSQL
+        ar_content = await get_ar_content_or_404(content_id, db, load_relations=True, lock=True)
+
+        # Verify it belongs to the specified company and project
+        if ar_content.company_id != company_id or ar_content.project_id != project_id:
+            raise HTTPException(status_code=404, detail="AR content not found in specified project")
+
+        storage_path = await get_ar_content_storage_path(ar_content, db)
+        storage_path.mkdir(parents=True, exist_ok=True)
+        provider = await get_provider_for_company(ar_content.company)
+
+        photo_filename = f"photo{Path(photo.filename).suffix}"
+        photo_path = storage_path / photo_filename
+        staged = await stage_upload(
+            photo,
+            photo_path,
+            max_bytes=10 * 1024 * 1024,
+            too_large_detail="Photo file too large. Maximum size: 10MB",
         )
-        if thumbnail_result.get("status") == "ready":
-            ar_content.thumbnail_url = thumbnail_result.get("thumbnail_url")
-        else:
-            logger.warning("photo_thumbnail_generation_failed", error=thumbnail_result.get("error"))
-    except Exception as e:
-        logger.error("photo_thumbnail_generation_exception", error=str(e))
+        committed = False
+        old_photo_path = ar_content.photo_path
+        try:
+            await verify_staged_image(staged)
 
-    # ARCore: marker = photo image (no .mind generation). Re-analyse the new
-    # image so low-quality replacements stay visible in the admin list.
-    try:
-        analyze_marker_image(ar_content, photo_path, str(photo_path), photo_url_val)
-    except Exception as e:
-        logger.error("marker_reanalysis_failed", error=str(e))
-        ar_content.marker_path = str(photo_path)
-        ar_content.marker_url = photo_url_val
-        ar_content.marker_status = "low_quality"
-        ar_content.marker_metadata = {"quality_issue_reason": "marker analysis failed"}
+            # Repeating the exact same upload is a no-op (lost response retry).
+            if (
+                ar_content.marker_checksum
+                and ar_content.marker_checksum == staged.checksum
+                and ar_content.photo_path == str(photo_path)
+            ):
+                staged.discard()
+                return ARContentSchema.model_validate(ar_content)
 
-    await db.commit()
-    await invalidate_manifest(getattr(ar_content, "unique_id", None))
-    await db.refresh(ar_content)
+            staged.install()
+            try:
+                # Resolve URL depending on provider
+                if provider and hasattr(provider, 'save_file'):
+                    from app.core.yandex_disk_provider import YandexDiskStorageProvider
+                    if isinstance(provider, YandexDiskStorageProvider):
+                        from app.utils.slug_utils import generate_slug
+                        from app.utils.ar_content import sanitize_filename
+                        project_slug = generate_slug(ar_content.project.name) if ar_content.project else f"Project_{project_id}"
+                        order_folder = sanitize_filename(ar_content.order_number, max_length=50)
+                        yd_relative_prefix = f"{project_slug}/{order_folder}"
+                        yd_ref = await provider.save_file(str(photo_path), f"{yd_relative_prefix}/{photo_filename}")
+                        photo_url_val = yd_ref or provider.get_public_url(f"{yd_relative_prefix}/{photo_filename}")
+                    else:
+                        photo_url_val = build_public_url(photo_path, provider=provider)
+                else:
+                    photo_url_val = build_public_url(photo_path)
 
-    return ARContentSchema.model_validate(ar_content)
+                # Update database
+                ar_content.photo_path = str(photo_path)
+                ar_content.photo_url = photo_url_val
+
+                # ARCore: marker = photo image (no .mind generation). Re-analyse
+                # the new image so low-quality replacements stay visible.
+                try:
+                    analyze_marker_image(ar_content, photo_path, str(photo_path), photo_url_val)
+                except Exception as e:
+                    logger.error("marker_reanalysis_failed", error=str(e))
+                    ar_content.marker_path = str(photo_path)
+                    ar_content.marker_url = photo_url_val
+                    ar_content.marker_status = "low_quality"
+                    ar_content.marker_metadata = {"quality_issue_reason": "marker analysis failed"}
+                    ar_content.marker_checksum, ar_content.marker_size_bytes = await asyncio.to_thread(
+                        fingerprint, photo_path
+                    )
+
+                # (Best-effort) regenerate thumbnail; previews are written
+                # atomically and keep the old files if generation fails.
+                try:
+                    thumbnail_result = await thumbnail_service.generate_image_thumbnail(
+                        image_path=str(photo_path),
+                        storage_path=storage_path,
+                        company_id=company_id,
+                    )
+                    if thumbnail_result.get("status") == "ready":
+                        ar_content.thumbnail_url = thumbnail_result.get("thumbnail_url")
+                    else:
+                        logger.warning("photo_thumbnail_generation_failed", error=thumbnail_result.get("error"))
+                except Exception as e:
+                    logger.error("photo_thumbnail_generation_exception", error=str(e))
+
+                await db.commit()
+                committed = True
+            except Exception:
+                await db.rollback()
+                staged.rollback()
+                raise
+        except HTTPException:
+            staged.discard()
+            raise
+        except Exception:
+            if not committed:
+                staged.discard()
+            raise
+
+        staged.finalize()
+        await _remove_replaced_file(old_photo_path, photo_path, storage_path)
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
+        await db.refresh(ar_content)
+
+        return ARContentSchema.model_validate(ar_content)
 
 
 @router.patch("/companies/{company_id}/projects/{project_id}/ar-content/{content_id}/video", response_model=ARContentSchema, tags=["AR Content"])
@@ -1544,71 +1620,122 @@ async def update_ar_content_video(
     current_user: User = Depends(require_permission("content.manage")),
 ):
     """Replace the video for AR content without changing unique_id or QR code."""
-    # Validate company and project relationship
-    await validate_company_project(company_id, project_id, db)
-    
-    # Get AR content with relations
-    ar_content = await get_ar_content_or_404(content_id, db, load_relations=True)
-    
-    # Verify it belongs to the specified company and project
-    if ar_content.company_id != company_id or ar_content.project_id != project_id:
-        raise HTTPException(status_code=404, detail="AR content not found in specified project")
-    
-    # Get storage path
-    from app.utils.ar_content import get_ar_content_storage_path
-    from app.core.storage_providers import get_provider_for_company
-    storage_path = await get_ar_content_storage_path(ar_content, db)
-    storage_path.mkdir(parents=True, exist_ok=True)
-    provider = await get_provider_for_company(ar_content.company)
-    
-    from app.utils.video_utils import validate_video_file
-
+    from app.utils.video_utils import validate_video_file, MAX_VIDEO_SIZE
     validate_video_file(video)
 
-    # Save new video
-    video_filename = f"video{Path(video.filename).suffix}"
-    video_path = storage_path / video_filename
-    await save_uploaded_file(video, video_path)
-    
-    # Resolve URL depending on provider
-    if provider and hasattr(provider, 'save_file'):
-        from app.core.yandex_disk_provider import YandexDiskStorageProvider
-        if isinstance(provider, YandexDiskStorageProvider):
-            from app.utils.slug_utils import generate_slug
-            from app.utils.ar_content import sanitize_filename
-            project_slug = generate_slug(ar_content.project.name) if ar_content.project else f"Project_{project_id}"
-            order_folder = sanitize_filename(ar_content.order_number, max_length=50)
-            yd_relative_prefix = f"{project_slug}/{order_folder}"
-            yd_ref = await provider.save_file(str(video_path), f"{yd_relative_prefix}/videos/{video_filename}")
-            video_url_val = yd_ref or provider.get_public_url(f"{yd_relative_prefix}/videos/{video_filename}")
-        else:
-            video_url_val = build_public_url(video_path, provider=provider)
-    else:
-        video_url_val = build_public_url(video_path)
-    
-    # Update database. The legacy ar_content columns and the authoritative
-    # Video row must point at the same file, otherwise the manifest and the
-    # video library disagree after a replacement.
-    ar_content.video_path = str(video_path)
-    ar_content.video_url = video_url_val
-    active_video = ar_content.active_video
-    if active_video:
-        active_video.video_path = str(video_path)
-        active_video.checksum = getattr(video, "media_checksum", None)
-        active_video.size_bytes = getattr(video, "media_size_bytes", None)
-        active_video.video_url = video_url_val
-        active_video.filename = video_filename
-        # Keep the last real thumbnail visible while force=True regenerates it.
-        active_video.status = "ready"
+    from app.utils.ar_content import get_ar_content_storage_path
 
-    await db.commit()
-    if active_video:
-        await enqueue_thumbnail(db, active_video.id, ar_content.id, force=True)
-        await db.commit()
-    await invalidate_manifest(getattr(ar_content, "unique_id", None))
-    await db.refresh(ar_content)
-    
-    return ARContentSchema.model_validate(ar_content)
+    async with content_media_lock(content_id):
+        # Validate company and project relationship inside the lock so a
+        # concurrent replacement cannot open a stale SQLite transaction.
+        await validate_company_project(company_id, project_id, db)
+        # Get AR content with relations and lock the row on PostgreSQL
+        ar_content = await get_ar_content_or_404(content_id, db, load_relations=True, lock=True)
+
+        # Verify it belongs to the specified company and project
+        if ar_content.company_id != company_id or ar_content.project_id != project_id:
+            raise HTTPException(status_code=404, detail="AR content not found in specified project")
+
+        storage_path = await get_ar_content_storage_path(ar_content, db)
+        storage_path.mkdir(parents=True, exist_ok=True)
+        provider = await get_provider_for_company(ar_content.company)
+
+        video_filename = f"video{Path(video.filename).suffix}"
+        video_path = storage_path / video_filename
+        staged = await stage_upload(
+            video,
+            video_path,
+            max_bytes=MAX_VIDEO_SIZE,
+            too_large_detail=f"Video file too large. Maximum size: {MAX_VIDEO_SIZE // (1024*1024)}MB",
+        )
+        committed = False
+        old_video_path = ar_content.video_path
+        active_video = await db.get(Video, ar_content.active_video_id) if ar_content.active_video_id else None
+        if active_video is not None and active_video.ar_content_id != ar_content.id:
+            active_video = None
+        old_active_path = active_video.video_path if active_video else None
+        try:
+            metadata = await verify_staged_video(staged)
+
+            # Repeating the exact same upload is a no-op (lost response retry).
+            if (
+                active_video is not None
+                and active_video.checksum
+                and active_video.checksum == staged.checksum
+                and active_video.video_path == str(video_path)
+                and active_video.size_bytes == staged.size_bytes
+            ):
+                staged.discard()
+                return ARContentSchema.model_validate(ar_content)
+
+            staged.install()
+            try:
+                # Resolve URL depending on provider
+                if provider and hasattr(provider, 'save_file'):
+                    from app.core.yandex_disk_provider import YandexDiskStorageProvider
+                    if isinstance(provider, YandexDiskStorageProvider):
+                        from app.utils.slug_utils import generate_slug
+                        from app.utils.ar_content import sanitize_filename
+                        project_slug = generate_slug(ar_content.project.name) if ar_content.project else f"Project_{project_id}"
+                        order_folder = sanitize_filename(ar_content.order_number, max_length=50)
+                        yd_relative_prefix = f"{project_slug}/{order_folder}"
+                        yd_ref = await provider.save_file(str(video_path), f"{yd_relative_prefix}/videos/{video_filename}")
+                        video_url_val = yd_ref or provider.get_public_url(f"{yd_relative_prefix}/videos/{video_filename}")
+                    else:
+                        video_url_val = build_public_url(video_path, provider=provider)
+                else:
+                    video_url_val = build_public_url(video_path)
+
+                # Update database. The legacy ar_content columns and the
+                # authoritative Video row must point at the same file,
+                # otherwise the manifest and the video library disagree.
+                ar_content.video_path = str(video_path)
+                ar_content.video_url = video_url_val
+                if active_video:
+                    active_video.video_path = str(video_path)
+                    active_video.checksum = staged.checksum
+                    active_video.size_bytes = staged.size_bytes
+                    active_video.video_url = video_url_val
+                    active_video.filename = video_filename
+                    if metadata.get("duration"):
+                        active_video.duration = int(metadata["duration"])
+                    if metadata.get("width"):
+                        active_video.width = metadata["width"]
+                    if metadata.get("height"):
+                        active_video.height = metadata["height"]
+                    if metadata.get("mime_type") and metadata.get("mime_type") != "unknown":
+                        active_video.mime_type = metadata["mime_type"]
+                    # Keep the last real thumbnail visible while force=True regenerates it.
+                    active_video.status = "ready"
+
+                await db.commit()
+                committed = True
+            except Exception:
+                await db.rollback()
+                staged.rollback()
+                raise
+        except HTTPException:
+            staged.discard()
+            raise
+        except Exception:
+            if not committed:
+                staged.discard()
+            raise
+
+        staged.finalize()
+        if active_video:
+            try:
+                await enqueue_thumbnail(db, active_video.id, ar_content.id, force=True)
+                await db.commit()
+            except Exception as exc:  # noqa: BLE001
+                await db.rollback()
+                logger.error("video_thumbnail_enqueue_failed", error=str(exc), video_id=active_video.id)
+        await _remove_replaced_file(old_video_path, video_path, storage_path)
+        await _remove_replaced_file(old_active_path, video_path, storage_path)
+        await invalidate_manifest(getattr(ar_content, "unique_id", None))
+        await db.refresh(ar_content)
+
+        return ARContentSchema.model_validate(ar_content)
 
 
 @router.delete("/companies/{company_id}/projects/{project_id}/ar-content/{content_id}", tags=["AR Content"])
@@ -1846,7 +1973,7 @@ async def validate_marker(
         return {
             "ar_content_id": ar_content_id,
             "order_number": ar_content.order_number,
-            "marker_url": ar_content.marker_url,
+            "marker_url": sign_media_url(ar_content.marker_url),
             "marker_path": ar_content.marker_path,
             "validation": {
                 "is_valid": True,
@@ -1928,9 +2055,9 @@ async def get_ar_marker(unique_id: str, db: AsyncSession = Depends(get_db)):
         if not ar_content.marker_url:
             raise HTTPException(status_code=404, detail="AR marker not available")
             
-        # Return a redirect to the marker URL or serve the file directly
+        # Return a redirect to the signed marker URL or serve the file directly
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=ar_content.marker_url)
+        return RedirectResponse(url=sign_media_url(ar_content.marker_url) or ar_content.marker_url)
         
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid unique_id format")
@@ -1959,9 +2086,9 @@ async def get_ar_image(unique_id: str, db: AsyncSession = Depends(get_db)):
         if not ar_content.photo_url:
             raise HTTPException(status_code=404, detail="AR target image not available")
             
-        # Return a redirect to the image URL or serve the file directly
+        # Return a redirect to the signed image URL or serve the file directly
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=ar_content.photo_url)
+        return RedirectResponse(url=sign_media_url(ar_content.photo_url) or ar_content.photo_url)
         
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid unique_id format")
@@ -2000,10 +2127,10 @@ async def get_ar_content_by_unique_id(
         "order_number": ar_content.order_number,
         "status": ar_content.status,
         "marker_status": ar_content.marker_status,
-        "marker_url": ar_content.marker_url,
-        "photo_url": ar_content.photo_url,
-        "thumbnail_url": ar_content.thumbnail_url,
-        "video_url": ar_content.video_url,
+        "marker_url": sign_media_url(ar_content.marker_url),
+        "photo_url": sign_media_url(ar_content.photo_url),
+        "thumbnail_url": sign_media_url(ar_content.thumbnail_url),
+        "video_url": sign_media_url(ar_content.video_url),
     }
 
 

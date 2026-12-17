@@ -249,7 +249,9 @@ class LocalStorageProvider(StorageProvider):
         # Не дублировать префикс: если путь уже начинается с storage/, убрать его
         if storage_path.lower().startswith("storage/"):
             storage_path = storage_path[8:].lstrip("/")
-        # StaticFiles is mounted at /storage, so return /storage/... path
+        # Canonical (unsigned) path stored in the DB. Responses sign it with
+        # ``app.utils.signed_urls.sign_media_url`` before handing it to clients;
+        # unsigned requests to /storage are rejected.
         return f"/storage/{storage_path}"
     
     async def get_usage_stats(self, path: str = "") -> dict[str, Any]:

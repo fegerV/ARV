@@ -43,6 +43,7 @@ from app.schemas.settings import (
 )
 from app.services.settings_service import SettingsService
 from app.services.video_scheduler import get_active_video, playback_explanations
+from app.utils.signed_urls import sign_media_fields, sign_media_url
 
 router = APIRouter(dependencies=[Depends(require_admin_v2_access)])
 
@@ -277,7 +278,10 @@ async def dashboard(
             "trend": trend,
         },
         "backup": backup,
-        "recent_content": [dict(row) for row in recent],
+        "recent_content": [
+            sign_media_fields(dict(row), ("thumbnail_url", "photo_url"))
+            for row in recent
+        ],
     }
 
 
@@ -470,17 +474,20 @@ async def global_search(
             {"id": row.id, "name": row.name, "company_id": row.company_id} for row in projects
         ],
         "content": [
-            {
-                "id": row["id"],
-                "order_number": row["order_number"],
-                "customer_name": row["customer_name"],
-                "customer_phone": row["customer_phone"],
-                "customer_email": row["customer_email"],
-                "status": row["status"],
-                "marker_status": row["marker_status"],
-                "thumbnail_url": row["thumbnail_url"],
-                "photo_url": row["photo_url"],
-            }
+            sign_media_fields(
+                {
+                    "id": row["id"],
+                    "order_number": row["order_number"],
+                    "customer_name": row["customer_name"],
+                    "customer_phone": row["customer_phone"],
+                    "customer_email": row["customer_email"],
+                    "status": row["status"],
+                    "marker_status": row["marker_status"],
+                    "thumbnail_url": row["thumbnail_url"],
+                    "photo_url": row["photo_url"],
+                },
+                ("thumbnail_url", "photo_url"),
+            )
             for row in content
         ],
     }
@@ -610,8 +617,8 @@ async def list_videos(
             "customer_name": content.customer_name if content else None,
             "company_id": content.company_id if content else None,
             "filename": video.filename,
-            "preview_url": video.preview_url,
-            "video_url": video.video_url,
+            "preview_url": sign_media_url(video.preview_url),
+            "video_url": sign_media_url(video.video_url),
             "duration": video.duration,
             "width": video.width,
             "height": video.height,
@@ -997,7 +1004,15 @@ async def analytics(
         )
         if fallback_scope is not None:
             fallback_stmt = fallback_stmt.where(fallback_scope)
-        top_content = [dict(row) for row in (await db.execute(fallback_stmt)).mappings().all()]
+        top_content = [
+            sign_media_fields(dict(row), ("thumbnail_url", "photo_url"))
+            for row in (await db.execute(fallback_stmt)).mappings().all()
+        ]
+
+    top_content = [
+        sign_media_fields(item, ("thumbnail_url", "photo_url"))
+        for item in top_content
+    ]
 
     daily_map = {_day_key(row["day"]): row["views"] for row in daily_rows}
     daily = [

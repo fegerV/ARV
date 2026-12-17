@@ -49,7 +49,13 @@ class Settings(BaseSettings):
     # that leaking one secret does not compromise the others.
     SESSION_SECRET_KEY: str = ""       # signs browser session cookies
     TOKEN_ENCRYPTION_KEY: str = ""     # encrypts stored OAuth tokens (Fernet)
-    MEDIA_URL_SECRET: str = ""         # signs Yandex Disk proxy URLs
+    MEDIA_URL_SECRET: str = ""         # signs media proxy/storage URLs
+    # Lifetime of signed local ``/storage/...`` URLs.  QR landing pages and
+    # manifests re-issue URLs on every request, so 30 days is only the cache
+    # lifetime for already-issued links (matching the YD proxy TTL).
+    MEDIA_URL_TTL_SECONDS: int = 60 * 60 * 24 * 30
+    # Signed URLs stay identical inside this window to keep ETags stable.
+    MEDIA_URL_EXPIRY_BUCKET_SECONDS: int = 60 * 60
 
     # Legacy unsalted SHA-256 password hashes are only accepted while accounts
     # are being migrated. They MUST be disabled in production; when disabled,

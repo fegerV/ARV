@@ -27,6 +27,7 @@ from app.services.video_scheduler import (
     compute_video_status, compute_days_remaining,
 )
 from app.utils.ar_content import build_ar_content_storage_path, build_public_url
+from app.utils.signed_urls import sign_media_url
 from app.utils.video_utils import (
     validate_video_file, 
     get_video_metadata, 
@@ -58,6 +59,22 @@ _LEGACY_VIDEO_UPDATABLE_FIELDS = frozenset({
 })
 
 _YADISK_PREFIX = "yadisk://"
+
+
+def _video_upload_replay_payload(existing: Video, ar_content: ARContent) -> dict:
+    """Response for a repeated Idempotency-Key upload (same shape as create)."""
+    item = {name: getattr(existing, name) for name in (
+        "id", "video_url", "video_path", "preview_url", "duration", "width", "height",
+        "size_bytes", "mime_type", "status", "is_active", "rotation_type", "created_at", "updated_at",
+    )}
+    item.update(title=existing.filename, thumbnail_url=existing.preview_url)
+    for field in ("video_url", "preview_url", "thumbnail_url"):
+        item[field] = sign_media_url(item.get(field))
+    return {
+        "message": "Successfully uploaded 1 video(s)",
+        "videos": [item],
+        "ar_content": {"id": ar_content.id, "active_video_id": ar_content.active_video_id},
+    }
 
 
 def _utcnow_naive() -> datetime:
@@ -355,13 +372,7 @@ async def upload_videos(
             Video.ar_content_id == content_uuid, Video.upload_key == upload_key,
         ))).scalar_one_or_none()
         if existing:
-            item = {name: getattr(existing, name) for name in (
-                "id", "video_url", "video_path", "preview_url", "duration", "width", "height",
-                "size_bytes", "mime_type", "status", "is_active", "rotation_type", "created_at", "updated_at",
-            )}
-            item.update(title=existing.filename, thumbnail_url=existing.preview_url)
-            return {"message": "Successfully uploaded 1 video(s)", "videos": [item],
-                    "ar_content": {"id": ar_content.id, "active_video_id": ar_content.active_video_id}}
+            return _video_upload_replay_payload(existing, ar_content)
 
     from app.core.storage_providers import get_provider_for_company
     from app.core.yandex_disk_provider import YandexDiskStorageProvider
@@ -421,13 +432,13 @@ async def upload_videos(
             subscription_end=subscription_end,
         )
 
-        db.add(video)
-        await db.flush()  # Get the video ID without committing
-        # Durable fallback: if the process dies before its BackgroundTask runs,
-        # startup recovery will still generate the preview.
-        await enqueue_thumbnail(db, video.id, content_uuid)
-
         try:
+            db.add(video)
+            await db.flush()  # Get the video ID without committing
+            # Durable fallback: if the process dies before its BackgroundTask runs,
+            # startup recovery will still generate the preview.
+            await enqueue_thumbnail(db, video.id, content_uuid)
+
             filename = generate_video_filename(upload_file.filename, video.id)
             local_video_path = videos_storage_path / filename
 
@@ -506,10 +517,10 @@ async def upload_videos(
             created_videos.append({
                 "id": video.id,
                 "title": video.filename,
-                "video_url": video.video_url,
+                "video_url": sign_media_url(video.video_url),
                 "video_path": video.video_path,
-                "thumbnail_url": video.preview_url,
-                "preview_url": video.preview_url,
+                "thumbnail_url": sign_media_url(video.preview_url),
+                "preview_url": sign_media_url(video.preview_url),
                 "duration": video.duration,
                 "width": video.width,
                 "height": video.height,
@@ -524,6 +535,18 @@ async def upload_videos(
 
         except Exception as exc:
             await db.rollback()
+            # A concurrent retry with the same Idempotency-Key may have won
+            # the unique (ar_content_id, upload_key) race: replay its video
+            # instead of reporting a failure for a committed upload.
+            if upload_key:
+                existing = (await db.execute(select(Video).where(
+                    Video.ar_content_id == content_uuid, Video.upload_key == upload_key,
+                ))).scalar_one_or_none()
+                if existing is not None:
+                    refreshed = await db.get(ARContent, content_uuid)
+                    if refreshed is not None:
+                        log.info("video_upload_replayed_after_race", video_id=existing.id)
+                        return _video_upload_replay_payload(existing, refreshed)
             log.error(
                 "video_upload_failed",
                 filename=upload_file.filename,
@@ -607,8 +630,8 @@ async def list_videos(
         video_responses.append({
             "id": video.id,
             "title": video.filename,
-            "video_url": video.video_url,
-            "preview_url": video.preview_url,
+            "video_url": sign_media_url(video.video_url),
+            "preview_url": sign_media_url(video.preview_url),
             "is_active": video.is_active,
             "rotation_type": video.rotation_type,
             "subscription_end": video.subscription_end,

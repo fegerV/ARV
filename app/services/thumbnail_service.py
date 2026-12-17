@@ -127,8 +127,9 @@ class ThumbnailService:
             
             storage_path.mkdir(parents=True, exist_ok=True)
             
-            # Generate thumbnails in all sizes
-            generated_thumbnails = {}
+            # Render every size in memory first; existing previews stay intact
+            # until all sizes were produced successfully.
+            rendered: dict[str, bytes] = {}
             with Image.open(image_path) as img:
                 # Преобразуем в RGB если нужно (для PNG с прозрачностью)
                 if img.mode in ('RGBA', 'LA', 'P'):
@@ -141,36 +142,33 @@ class ThumbnailService:
                     img = background
                 elif img.mode not in ('RGB', 'L'):
                     img = img.convert('RGB')
-                
+
                 # Generate each size
                 for size_name, size_dimensions in self.thumbnail_sizes.items():
-                    # Create a copy for this size
                     thumb_img = img.copy()
-                    
-                    # Resize with high quality resampling
                     thumb_img.thumbnail(size_dimensions, Image.Resampling.LANCZOS)
-                    
-                    # Save to bytes
                     from io import BytesIO
                     buffer = BytesIO()
                     thumb_img.save(buffer, 'WEBP', quality=self.quality, method=6)
-                    thumbnail_data = buffer.getvalue()
-                    
-                    # Save to file
-                    thumbnail_filename = f"thumbnail_{size_name}.webp" if size_name != self.default_size else "thumbnail.webp"
-                    thumbnail_file_path = storage_path / thumbnail_filename
-                    
-                    with open(thumbnail_file_path, 'wb') as f:
-                        f.write(thumbnail_data)
-                    
-                    # Build URL for this thumbnail
-                    from app.utils.ar_content import build_public_url
-                    thumbnail_url = build_public_url(thumbnail_file_path)
-                    generated_thumbnails[size_name] = {
-                        'url': thumbnail_url,
-                        'path': str(thumbnail_file_path),
-                        'size': size_dimensions
-                    }
+                    rendered[size_name] = buffer.getvalue()
+
+            from app.utils.atomic_media import atomic_write_bytes
+            from app.utils.ar_content import build_public_url
+
+            generated_thumbnails = {}
+            for size_name, size_dimensions in self.thumbnail_sizes.items():
+                thumbnail_filename = (
+                    f"thumbnail_{size_name}.webp"
+                    if size_name != self.default_size
+                    else "thumbnail.webp"
+                )
+                thumbnail_file_path = storage_path / thumbnail_filename
+                atomic_write_bytes(thumbnail_file_path, rendered[size_name])
+                generated_thumbnails[size_name] = {
+                    'url': build_public_url(thumbnail_file_path),
+                    'path': str(thumbnail_file_path),
+                    'size': size_dimensions,
+                }
             
             # Use medium (default) thumbnail as main thumbnail
             thumbnail_file_path = storage_path / "thumbnail.webp"
@@ -318,6 +316,7 @@ class ThumbnailService:
 
             try:
                 generated = {}
+                local_payloads: dict[str, bytes] = {}
 
                 with Image.open(temp_frame) as img:
                     if img.mode in ("RGBA", "LA", "P"):
@@ -347,23 +346,26 @@ class ThumbnailService:
                                 "size": dimensions,
                             }
                         else:
-                            thumb_dir = Path(output_dir)
-                            thumb_dir.mkdir(parents=True, exist_ok=True)
-                            out_file = thumb_dir / size_filename
-
-                            with open(out_file, "wb") as f:
-                                f.write(data)
-
-                            if not out_file.exists():
-                                raise FileNotFoundError(
-                                    f"Thumbnail file not created: {out_file}"
-                                )
-
+                            local_payloads[size_label] = data
                             generated[size_label] = {
-                                "path": str(out_file),
+                                "path": str(Path(output_dir) / size_filename),
                                 "url": f"/storage/thumbnails/{size_filename}",
                                 "size": dimensions,
                             }
+
+                if local_payloads:
+                    from app.utils.atomic_media import atomic_write_bytes
+
+                    thumb_dir = Path(output_dir)
+                    thumb_dir.mkdir(parents=True, exist_ok=True)
+                    for size_label, data in local_payloads.items():
+                        size_filename = self._derive_size_name(thumbnail_name, size_label)
+                        out_file = thumb_dir / size_filename
+                        atomic_write_bytes(out_file, data)
+                        if not out_file.exists():
+                            raise FileNotFoundError(
+                                f"Thumbnail file not created: {out_file}"
+                            )
             finally:
                 # Удаляем временный файл кадра в любом случае
                 if os.path.exists(temp_frame):

@@ -24,6 +24,7 @@ from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, 
 from app.services.manifest_cache import get_manifest, set_manifest, invalidate_manifest
 from app.services.video_scheduler import get_active_video, update_rotation_state, next_playback_boundary
 from app.utils.ar_content import build_public_url
+from app.utils.signed_urls import sign_media_url
 from app.core.storage_providers import get_provider_for_company
 
 logger = structlog.get_logger()
@@ -88,9 +89,8 @@ async def _build_demo_manifest(demo_index: int) -> JSONResponse:
             status_code=404,
             detail="Demo content not found. Upload marker.jpg and video.mp4 to storage/Demo/demo_N/",
         )
-    base = settings.PUBLIC_URL.rstrip("/")
-    marker_url = base + _demo_relative_url(marker_path)
-    video_url = base + _demo_relative_url(video_path)
+    marker_url = _absolute_url(_demo_relative_url(marker_path))
+    video_url = _absolute_url(_demo_relative_url(video_path))
     unique_id = f"demo_{demo_index}"
     payload = {
         "manifest_version": VIEWER_MANIFEST_VERSION,
@@ -191,14 +191,20 @@ def _yadisk_relative(ref: str) -> str:
 
 
 def _absolute_url(relative_path: str) -> str:
-    """Build absolute URL from relative path (e.g. /storage/...)."""
+    """Build absolute URL from relative path (e.g. /storage/...).
+
+    Local ``/storage/...`` paths are signed so the resulting URL can be
+    fetched without a session while remaining bound to that exact path.
+    """
     base = settings.PUBLIC_URL.rstrip("/")
     path = (relative_path or "").strip()
     if not path:
         return base
     if path.startswith("http://") or path.startswith("https://"):
-        return path
-    return f"{base}{path}" if path.startswith("/") else f"{base}/{path}"
+        url = path
+    else:
+        url = f"{base}{path}" if path.startswith("/") else f"{base}/{path}"
+    return sign_media_url(url) or url
 
 
 def _yadisk_proxy_url(yadisk_ref: str, company_id: int) -> str:
@@ -260,9 +266,8 @@ async def get_viewer_landing_data(
         video_path = _demo_video_path(demo_index)
         if not marker_path or not video_path:
             return None
-        base = settings.PUBLIC_URL.rstrip("/")
-        photo_url = base + _demo_relative_url(marker_path)
-        video_url = base + _demo_relative_url(video_path)
+        photo_url = _absolute_url(_demo_relative_url(marker_path))
+        video_url = _absolute_url(_demo_relative_url(video_path))
         return {
             "photo_url": photo_url,
             "preview_url": photo_url,
@@ -409,9 +414,9 @@ async def get_viewer_active_video(ar_content_id: int, db: AsyncSession = Depends
     response = {
         "id": video.id,
         "title": video.filename,  # Use filename as title
-        "video_url": video.video_url,
-        "preview_url": video.preview_url,
-        "thumbnail_url": video.preview_url,
+        "video_url": sign_media_url(video.video_url),
+        "preview_url": sign_media_url(video.preview_url),
+        "thumbnail_url": sign_media_url(video.preview_url),
         "duration": video.duration,
         "width": video.width,
         "height": video.height,
@@ -459,9 +464,9 @@ async def get_viewer_active_video_by_unique_id(unique_id: str, db: AsyncSession 
     return {
         "id": video.id,
         "title": video.filename,  # Use filename as title
-        "video_url": video.video_url,
-        "preview_url": video.preview_url,
-        "thumbnail_url": video.preview_url,
+        "video_url": sign_media_url(video.video_url),
+        "preview_url": sign_media_url(video.preview_url),
+        "thumbnail_url": sign_media_url(video.preview_url),
         "duration": video.duration,
         "width": video.width,
         "height": video.height,
@@ -480,13 +485,12 @@ async def get_viewer_active_video_by_unique_id(unique_id: str, db: AsyncSession 
 @router.get("/demo/list")
 async def get_demo_list():
     """Return list of 5 demos for the intro screen (unique_id, title, marker_image_url)."""
-    base = settings.PUBLIC_URL.rstrip("/")
     items = []
     for i in range(1, _DEMO_COUNT + 1):
         marker_path = _demo_marker_path(i)
         if marker_path:
             url_path = _demo_relative_url(marker_path)
-            marker_url = f"{base}{url_path}" if url_path else None
+            marker_url = _absolute_url(url_path) if url_path else None
         else:
             marker_url = None
         items.append({
