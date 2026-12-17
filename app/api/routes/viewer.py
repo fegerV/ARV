@@ -22,8 +22,9 @@ from app.models.analytics_event import AnalyticsEvent
 from app.models.company import Company
 from app.schemas.viewer import VIEWER_MANIFEST_VERSION, ViewerManifestResponse, ViewerManifestVideo
 from app.services.manifest_cache import get_manifest, set_manifest, invalidate_manifest
-from app.services.video_scheduler import get_active_video, update_rotation_state
+from app.services.video_scheduler import get_active_video, update_rotation_state, next_playback_boundary
 from app.utils.ar_content import build_public_url
+from app.utils.signed_urls import sign_media_url
 from app.core.storage_providers import get_provider_for_company
 
 logger = structlog.get_logger()
@@ -88,9 +89,8 @@ async def _build_demo_manifest(demo_index: int) -> JSONResponse:
             status_code=404,
             detail="Demo content not found. Upload marker.jpg and video.mp4 to storage/Demo/demo_N/",
         )
-    base = settings.PUBLIC_URL.rstrip("/")
-    marker_url = base + _demo_relative_url(marker_path)
-    video_url = base + _demo_relative_url(video_path)
+    marker_url = _absolute_url(_demo_relative_url(marker_path))
+    video_url = _absolute_url(_demo_relative_url(video_path))
     unique_id = f"demo_{demo_index}"
     payload = {
         "manifest_version": VIEWER_MANIFEST_VERSION,
@@ -191,14 +191,20 @@ def _yadisk_relative(ref: str) -> str:
 
 
 def _absolute_url(relative_path: str) -> str:
-    """Build absolute URL from relative path (e.g. /storage/...)."""
+    """Build absolute URL from relative path (e.g. /storage/...).
+
+    Local ``/storage/...`` paths are signed so the resulting URL can be
+    fetched without a session while remaining bound to that exact path.
+    """
     base = settings.PUBLIC_URL.rstrip("/")
     path = (relative_path or "").strip()
     if not path:
         return base
     if path.startswith("http://") or path.startswith("https://"):
-        return path
-    return f"{base}{path}" if path.startswith("/") else f"{base}/{path}"
+        url = path
+    else:
+        url = f"{base}{path}" if path.startswith("/") else f"{base}/{path}"
+    return sign_media_url(url) or url
 
 
 def _yadisk_proxy_url(yadisk_ref: str, company_id: int) -> str:
@@ -260,9 +266,8 @@ async def get_viewer_landing_data(
         video_path = _demo_video_path(demo_index)
         if not marker_path or not video_path:
             return None
-        base = settings.PUBLIC_URL.rstrip("/")
-        photo_url = base + _demo_relative_url(marker_path)
-        video_url = base + _demo_relative_url(video_path)
+        photo_url = _absolute_url(_demo_relative_url(marker_path))
+        video_url = _absolute_url(_demo_relative_url(video_path))
         return {
             "photo_url": photo_url,
             "preview_url": photo_url,
@@ -409,9 +414,9 @@ async def get_viewer_active_video(ar_content_id: int, db: AsyncSession = Depends
     response = {
         "id": video.id,
         "title": video.filename,  # Use filename as title
-        "video_url": video.video_url,
-        "preview_url": video.preview_url,
-        "thumbnail_url": video.preview_url,
+        "video_url": sign_media_url(video.video_url),
+        "preview_url": sign_media_url(video.preview_url),
+        "thumbnail_url": sign_media_url(video.preview_url),
         "duration": video.duration,
         "width": video.width,
         "height": video.height,
@@ -459,9 +464,9 @@ async def get_viewer_active_video_by_unique_id(unique_id: str, db: AsyncSession 
     return {
         "id": video.id,
         "title": video.filename,  # Use filename as title
-        "video_url": video.video_url,
-        "preview_url": video.preview_url,
-        "thumbnail_url": video.preview_url,
+        "video_url": sign_media_url(video.video_url),
+        "preview_url": sign_media_url(video.preview_url),
+        "thumbnail_url": sign_media_url(video.preview_url),
         "duration": video.duration,
         "width": video.width,
         "height": video.height,
@@ -480,13 +485,12 @@ async def get_viewer_active_video_by_unique_id(unique_id: str, db: AsyncSession 
 @router.get("/demo/list")
 async def get_demo_list():
     """Return list of 5 demos for the intro screen (unique_id, title, marker_image_url)."""
-    base = settings.PUBLIC_URL.rstrip("/")
     items = []
     for i in range(1, _DEMO_COUNT + 1):
         marker_path = _demo_marker_path(i)
         if marker_path:
             url_path = _demo_relative_url(marker_path)
-            marker_url = f"{base}{url_path}" if url_path else None
+            marker_url = _absolute_url(url_path) if url_path else None
         else:
             marker_url = None
         items.append({
@@ -581,6 +585,7 @@ async def get_viewer_manifest(
     unique_id: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    observe: bool = False,
 ):
     """Get viewer manifest for Android ARCore app.
 
@@ -598,7 +603,7 @@ async def get_viewer_manifest(
         raise HTTPException(status_code=400, detail="Invalid unique_id format")
 
     # ── Try Redis cache first (views counting is best-effort anyway) ──
-    cached = await _get_cached_manifest(unique_id)
+    cached = None if observe else await _get_cached_manifest(unique_id)
     if cached:
         # Record view asynchronously even on cache hit
         try:
@@ -615,6 +620,8 @@ async def get_viewer_manifest(
         )
 
     try:
+        if observe:
+            return await _build_manifest(unique_id, request, db, observe=True)
         return await _build_manifest(unique_id, request, db)
     except HTTPException:
         raise
@@ -638,6 +645,7 @@ async def _build_manifest(
     unique_id: str,
     request: Request,
     db: AsyncSession,
+    observe: bool = False,
 ) -> JSONResponse:
     """Core manifest builder extracted for clean error handling."""
     stmt = select(ARContent).where(ARContent.unique_id == unique_id)
@@ -681,7 +689,7 @@ async def _build_manifest(
     schedule_id = video_result.get("schedule_id")
     expires_in = video_result.get("expires_in")
 
-    if source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic"):
+    if not observe and source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic"):
         await update_rotation_state(ar_content, db)
         # The cached manifest still holds the pre-advance video; drop it so the
         # next request cannot replay a stale history step.
@@ -749,14 +757,11 @@ async def _build_manifest(
 
     # Read all offline metadata before the commit below expires ORM instances.
     video_size_bytes = getattr(video, "size_bytes", None)
-    video_revision = (
-        video.updated_at.isoformat()
-        if getattr(video, "updated_at", None) is not None else None
-    )
-    marker_revision = (
-        ar_content.updated_at.isoformat()
-        if getattr(ar_content, "updated_at", None) is not None else None
-    )
+    # Missing hashes remain null until ingestion/backfill establishes byte identity.
+    # Counters, filenames, schedules and signed URLs are not file versions.
+    video_revision = getattr(video, "checksum", None)
+    marker_revision = getattr(ar_content, "marker_checksum", None)
+    marker_size_bytes = getattr(ar_content, "marker_size_bytes", None)
     video_subscription_end = getattr(video, "subscription_end", None)
     offline_until = expiry_date
     if video_subscription_end is not None:
@@ -764,10 +769,12 @@ async def _build_manifest(
         if candidate < offline_until:
             offline_until = candidate
     offline_valid_until = offline_until.isoformat() if hasattr(offline_until, "isoformat") else str(offline_until)
+    next_change_at = await next_playback_boundary(ar_content_id, db, expiry_date)
 
     # ── Increment views & create analytics session (best-effort) ─────
     # MUST happen after all ORM attribute reads above.
-    await _record_view(ar_content, request, db)
+    if not observe:
+        await _record_view(ar_content, request, db)
 
     # ── Assemble response (uses only plain Python values) ────────────
     video_payload = ViewerManifestVideo(
@@ -785,7 +792,7 @@ async def _build_manifest(
         selected_at=datetime.now(timezone.utc).isoformat(),
         video_revision=video_revision,
         video_size_bytes=video_size_bytes,
-        video_checksum=None,  # checksums are produced by the storage provider
+        video_checksum=video_revision,
     )
     response = ViewerManifestResponse(
         manifest_version=VIEWER_MANIFEST_VERSION,
@@ -797,9 +804,9 @@ async def _build_manifest(
         expires_at=expires_at_str,
         status=ar_status,
         marker_revision=marker_revision,
-        marker_size_bytes=None,
-        marker_checksum=None,
-        next_change_at=None,
+        marker_size_bytes=marker_size_bytes,
+        marker_checksum=marker_revision,
+        next_change_at=next_change_at.isoformat() if next_change_at else None,
         offline_valid_until=offline_valid_until,
     )
     payload = response.model_dump(mode="json")
@@ -808,7 +815,7 @@ async def _build_manifest(
     # A rotation advance changes the next response. Caching this one would
     # replay the old step and make sequential/cyclic rotation stall.
     rotates = source == "rotation" and getattr(video, "rotation_type", None) in ("sequential", "cyclic")
-    if not rotates:
+    if not rotates and not observe:
         await _set_cached_manifest(unique_id, payload)
 
     logger.info(

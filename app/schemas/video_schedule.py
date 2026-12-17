@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 
 class VideoScheduleBase(BaseModel):
@@ -69,3 +69,9 @@ class VideoStatusResponse(BaseModel):
     days_remaining: int | None  # Computed
     schedules_count: int  # Count of attached schedules
     schedules_summary: list[dict]  # Summary of schedule windows
+
+    @field_serializer("video_url", "preview_url")
+    def _serialize_media_url(self, value):
+        from app.utils.signed_urls import sign_media_url
+
+        return sign_media_url(value)

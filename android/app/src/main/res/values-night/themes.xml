@@ -64,6 +64,22 @@
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
     </style>
     
+    <!-- My codes gallery: always dark with the #00A800 accent -->
+    <style name="Theme.VPortal.SavedCodes" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/primary_dark</item>
+        <item name="colorOnPrimary">@color/ar_background</item>
+        <item name="colorSecondary">@color/primary_dark</item>
+        <item name="colorOnSecondary">@color/ar_background</item>
+        <item name="android:colorBackground">@color/ar_background</item>
+        <item name="android:windowBackground">@color/ar_background</item>
+        <item name="colorSurface">@color/ar_surface</item>
+        <item name="colorOnSurface">@color/ar_text_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">false</item>
+    </style>
+
     <!-- V-Portal Card Style -->
     <style name="Widget.VPortal.Card" parent="Widget.Material3.CardView.Elevated">
         <item name="cardBackgroundColor">@color/ar_surface</item>
@@ -146,5 +162,17 @@
     
     <style name="TextAppearance.VPortal.AR.Body" parent="TextAppearance.Material3.BodyLarge">
         <item name="android:textColor">@color/ar_text_secondary</item>
+    </style>
+
+    <!-- Compact dark recording-quality popup: black/white only, no brand purple/grey. -->
+    <style name="Widget.VPortal.PopupMenu.RecordingQuality" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/ar_quality_popup_background</item>
+    </style>
+
+    <style name="Theme.VPortal.RecordingQualityMenu" parent="Theme.VPortal.NoActionBar">
+        <item name="popupMenuStyle">@style/Widget.VPortal.PopupMenu.RecordingQuality</item>
+        <item name="android:popupMenuStyle">@style/Widget.VPortal.PopupMenu.RecordingQuality</item>
+        <item name="android:textColorPrimary">@android:color/white</item>
+        <item name="colorControlHighlight">#33FFFFFF</item>
     </style>
 </resources>

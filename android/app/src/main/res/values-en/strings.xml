@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="saved_save">Save</string>
+    <string name="saved_operation_failed">Could not change the saved story. Please try again.</string>
+    <string name="record_quality_unavailable">Recording unavailable</string>
     <string name="app_name">V-Portal</string>
     <string name="app_description">Augmented reality viewer app.\nScan a QR code on a marker or enter the identifier manually.</string>
     <string name="splash_loading">Loading…</string>
@@ -25,6 +28,7 @@
     <string name="error_server">Server error</string>
     <string name="error_unknown">Unknown error</string>
     <string name="error_camera_required">Camera access is required for AR. Grant permission in app settings.</string>
+    <string name="error_storage_insufficient">Not enough storage: %1$s MB needed, %2$s MB available. Remove downloads you no longer need in My codes and try again.</string>
     <string name="error_arcore_required">ARCore is required. Install it from the Play Store.</string>
     <string name="error_arcore_session">Failed to start AR session. Try restarting the app.</string>
     <string name="error_marker_quality">Marker image is not suitable for AR tracking.\n\nAutomatic recognition works best with photos containing sharp details and high contrast.\n\nTry uploading a different photo in your account.</string>
@@ -37,11 +41,11 @@
     <string name="saved_codes_title">My codes</string>
     <string name="saved_codes_search">Search by name</string>
     <string name="saved_filter_all">All</string>
-    <string name="saved_filter_offline">Available offline</string>
+    <string name="saved_filter_offline">Offline</string>
     <string name="saved_filter_favorites">Favorites</string>
     <string name="saved_filter_need_download">Need download</string>
     <string name="saved_open">Open AR</string>
-    <string name="saved_download">Download story</string>
+    <string name="saved_download">Download</string>
     <string name="saved_update">Update</string>
     <string name="saved_rename">Rename</string>
     <string name="saved_show_code">Show code</string>
@@ -50,11 +54,31 @@
     <string name="saved_remove_files">Remove files</string>
     <string name="saved_remove_code">Remove code</string>
     <string name="saved_empty">Your AR codes will appear here</string>
+    <string name="saved_actions">Actions</string>
+    <string name="saved_qr_hint">Show this QR code to open the story</string>
+    <string name="saved_favorite_remove">Remove from favorites</string>
+    <string name="saved_empty_scan">Scan QR code</string>
+    <string name="saved_empty_search">Nothing found. Change the search or filter.</string>
+    <string name="saved_title_fallback">AR story</string>
+    <string name="saved_preview_cd">AR story preview</string>
+    <string name="saved_info">Info</string>
+    <string name="saved_info_no_order">not specified</string>
+    <string name="saved_info_details">Order: %1$s · Size: %2$s</string>
+    <string name="saved_confirm_remove">This action cannot be undone. Continue?</string>
+    <string name="saved_subtitle_order">Order %1$s</string>
     <string name="saved_status_ready">Available offline</string>
     <string name="saved_status_queued">Download required</string>
     <string name="saved_status_downloading">Downloading</string>
     <string name="saved_status_failed">Download failed</string>
     <string name="saved_status_expired">Expired</string>
+    <string name="storage_title">Storage</string>
+    <string name="storage_codes_count">Saved codes: %1$d</string>
+    <string name="storage_offline_total">Offline stories: %1$s</string>
+    <string name="storage_cache_total">Temporary cache: %1$s</string>
+    <string name="storage_story_line">%1$s — %2$s</string>
+    <string name="storage_clear_cache">Clear cache</string>
+    <string name="storage_cache_cleared">Freed %1$s</string>
+    <string name="storage_none">No saved stories yet</string>
     <string name="download_waiting">Preparing download</string>
     <string name="error_microphone_required">Microphone access is required for recording with sound</string>
 
@@ -85,9 +109,9 @@
     <string name="photo_saved">Photo saved</string>
     <string name="photo_save_failed">Failed to save photo</string>
     <string name="record_video">Record</string>
-    <string name="record_quality_hd30">HD 30</string>
-    <string name="record_quality_fhd30">FHD 30</string>
-    <string name="record_quality_fhd60">FHD 60</string>
+    <string name="record_quality_hd30">HD / 30 FPS</string>
+    <string name="record_quality_fhd30">FHD / 30 FPS</string>
+    <string name="record_quality_fhd60">FHD / 60 FPS</string>
     <string name="record_quality_changed">Recording quality: %1$s</string>
     <string name="record_quality_unsupported_fallback">60 fps is not supported on this device. Switched to %1$s.</string>
     <string name="stop_recording">Stop</string>
@@ -147,7 +171,7 @@ V-Portal / Vertex Art<br/><br/>
 <a href="https://t.me/vertex_art">https://t.me/vertex_art</a><br/><br/>
 <b>Website:</b><br/>
 <a href="https://vertex-art.ru">https://vertex-art.ru</a><br/><br/>
-Version: 1.1.0
+Version: 1.1.1
 ]]></string>
 
         <string name="app_tagline">A new reality for your printed materials</string>
@@ -208,5 +232,18 @@ Version: 1.1.0
 4. If AR does not start, tap <b>Check AR Core</b>.
 ]]></string>
         <string name="appbar_scrolling_view_behavior" translatable="false">com.google.android.material.appbar.AppBarLayout$ScrollingViewBehavior</string>
+    <string name="prepare_stage_checking">Checking saved content</string>
+    <string name="prepare_stage_manifest">Loading story data</string>
+    <string name="prepare_stage_marker">Downloading marker image</string>
+    <string name="prepare_stage_video">Downloading video</string>
+    <string name="prepare_stage_verifying">Verifying files</string>
+    <string name="prepare_stage_ready">Preparing ARCore</string>
+    <string name="preparing_progress_format">%1$s of %2$s MB</string>
+    <string name="download_complete">Story downloaded and ready offline</string>
+    <string name="download_cancel">Cancel download</string>
+    <string name="error_action_back">Back</string>
+    <string name="error_action_my_codes">My codes</string>
+    <string name="error_action_home">Home</string>
+    <string name="error_action_offline">Play offline</string>
 </resources>
 

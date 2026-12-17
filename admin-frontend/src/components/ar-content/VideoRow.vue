@@ -7,6 +7,7 @@ import { computed, ref } from 'vue'
 import ScheduleEditor from '@/components/ar-content/ScheduleEditor.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { formatDate } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import type { VideoItem } from '@/types'
 
 type SchedulePayload = { start_time: string; end_time: string; description?: string }
@@ -42,7 +43,7 @@ function applyDate() {
   <article class="video-card" :class="{ 'is-active': video.is_active }">
     <div class="video-card-head">
       <span class="video-thumb">
-        <img v-if="video.preview_url" :src="video.preview_url" alt="" />
+        <img v-if="video.preview_url" :src="video.preview_url" alt="" @error="onPreviewError" />
         <CirclePlay v-else :size="22" />
       </span>
       <div class="cell-copy video-title">

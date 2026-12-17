@@ -340,13 +340,33 @@ async def save_uploaded_file(
     if isinstance(provider, YandexDiskStorageProvider) and relative_storage_path:
         # Read full file into bytes and upload
         content = await upload_file.read()
+        import hashlib
+        upload_file.media_checksum = hashlib.sha256(content).hexdigest()
+        upload_file.media_size_bytes = len(content)
         return await provider.save_file_bytes(content, relative_storage_path)
 
-    # Local storage — original behaviour
+    # Local storage — write to a sibling temp file and atomically replace the
+    # destination so a failed/partial upload never truncates working media.
+    import hashlib
+    import os
+    from uuid import uuid4
+
+    digest = hashlib.sha256()
+    size = 0
     destination_path.parent.mkdir(parents=True, exist_ok=True)
-    async with aiofiles.open(destination_path, "wb") as f:
-        while chunk := await upload_file.read(1024 * 1024):
-            await f.write(chunk)
+    temp_path = destination_path.with_name(f".{destination_path.name}.{uuid4().hex}.part")
+    try:
+        async with aiofiles.open(temp_path, "wb") as f:
+            while chunk := await upload_file.read(1024 * 1024):
+                await f.write(chunk)
+                digest.update(chunk)
+                size += len(chunk)
+        os.replace(temp_path, destination_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    upload_file.media_checksum = digest.hexdigest()
+    upload_file.media_size_bytes = size
     return None
 
 

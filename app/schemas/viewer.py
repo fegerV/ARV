@@ -2,7 +2,9 @@
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_serializer
+
+from app.utils.signed_urls import sign_media_url
 
 
 class ViewerManifestVideo(BaseModel):
@@ -28,6 +30,10 @@ class ViewerManifestVideo(BaseModel):
     video_size_bytes: int | None = None
     video_checksum: str | None = None
 
+    @field_serializer("video_url", "thumbnail_url")
+    def _serialize_media_url(self, value):
+        return sign_media_url(value)
+
 
 # Stable manifest version for client compatibility; bump when breaking changes are introduced.
 VIEWER_MANIFEST_VERSION = "1"
@@ -49,3 +55,7 @@ class ViewerManifestResponse(BaseModel):
     marker_checksum: str | None = None
     next_change_at: str | None = None
     offline_valid_until: str | None = None
+
+    @field_serializer("marker_image_url", "photo_url")
+    def _serialize_media_url(self, value):
+        return sign_media_url(value)

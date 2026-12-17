@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
 from datetime import datetime, UTC
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
@@ -226,6 +227,34 @@ _YD_MIME_MAP = {
     "webm": "video/webm",
     "mov": "video/quicktime",
 }
+
+
+@router.api_route("/authorize-media", methods=["GET", "HEAD"], include_in_schema=False)
+async def authorize_media_request(request: Request):
+    """Validate a signed ``/storage/...`` request for Nginx ``auth_request``.
+
+    Nginx cannot evaluate our HMAC-SHA256 scheme natively (``secure_link`` is
+    MD5-only), so the ``/storage/`` location asks the backend before serving
+    the file itself.  The backend never sees the file bytes; it only confirms
+    that the ``exp``/``sig`` query pair matches the requested path.  Unsigned
+    legacy links receive 403 and never reach the filesystem.
+    """
+    from app.utils.signed_urls import MEDIA_PATH_PREFIX, verify_storage_signature
+
+    original_uri = request.headers.get("x-original-uri") or ""
+    if not original_uri:
+        raise HTTPException(status_code=403, detail="Missing original URI")
+    parsed = urlsplit(original_uri)
+    decoded_path = unquote(parsed.path or "")
+    if not decoded_path.startswith(MEDIA_PATH_PREFIX):
+        raise HTTPException(status_code=403, detail="Invalid media path")
+    relative_path = decoded_path[len(MEDIA_PATH_PREFIX):]
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    exp = query.get("exp", [None])[0]
+    sig = query.get("sig", [None])[0]
+    if not verify_storage_signature(relative_path, exp, sig):
+        raise HTTPException(status_code=403, detail="Invalid or expired media signature")
+    return {"ok": True}
 
 
 @router.get("/yd-file")

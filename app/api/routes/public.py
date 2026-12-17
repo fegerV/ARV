@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from app.core.database import get_db
 from app.models.ar_content import ARContent
+from app.utils.signed_urls import sign_media_url
 
 router = APIRouter()
 
@@ -25,10 +26,10 @@ async def get_public_ar_content(unique_id: str, db: AsyncSession = Depends(get_d
         "id": ac.id,
         "unique_id": str(ac.unique_id),
         "name": ac.name,
-        "image_url": ac.image_url,
-        "video_url": ac.video_url,
-        "qr_code_url": ac.qr_code_url,
-        "preview_url": ac.preview_url,
+        "image_url": sign_media_url(ac.image_url),
+        "video_url": sign_media_url(ac.video_url),
+        "qr_code_url": sign_media_url(ac.qr_code_url),
+        "preview_url": sign_media_url(ac.preview_url),
         "content_metadata": ac.content_metadata,
     }
 

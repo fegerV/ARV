@@ -15,6 +15,32 @@ from app.models.video_rotation_schedule import VideoRotationSchedule
 logger = structlog.get_logger()
 
 
+async def next_playback_boundary(ar_content_id: int, db: AsyncSession, expires_at: datetime,
+                                 at: datetime | None = None) -> datetime | None:
+    """Earliest potential time-driven change, without advancing playback state.
+
+    Calendar rules are evaluated on local dates, so their next evaluation is
+    midnight in the configured timezone (including DST). Manual/sequential
+    changes have no predictable instant; clients must still check on opening.
+    """
+    name = await resolve_playback_timezone(db)
+    now, local_date = playback_clock(at, name)
+    candidates = [_ensure_utc(expires_at)]
+    rule = await get_rotation_rule(ar_content_id, db)
+    if rule and (rule.date_rules or rule.rotation_type in ("daily_cycle", "weekly_cycle", "random_daily")):
+        candidates.append(datetime.combine(local_date + timedelta(days=1), time.min, ZoneInfo(name)).astimezone(timezone.utc))
+    windows = (await db.execute(select(VideoSchedule.start_time, VideoSchedule.end_time)
+        .join(Video, Video.id == VideoSchedule.video_id)
+        .where(Video.ar_content_id == ar_content_id, Video.is_active.is_(True), VideoSchedule.status == "active"))).all()
+    for start, end in windows:
+        candidates.extend((_ensure_utc(start), _ensure_utc(end)))
+    deadlines = (await db.execute(select(Video.subscription_end).where(
+        Video.ar_content_id == ar_content_id, Video.is_active.is_(True), Video.subscription_end.is_not(None),
+    ))).scalars().all()
+    candidates.extend(_ensure_utc(value) for value in deadlines)
+    return min((value for value in candidates if value is not None and value > now), default=None)
+
+
 def _ensure_utc(dt: datetime | None) -> datetime | None:
     """Ensure datetime is timezone-aware (UTC).
 

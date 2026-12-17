@@ -15,6 +15,8 @@ on:
       - "app/api/routes/rotation.py"
       - "app/services/video_scheduler.py"
       - "app/schemas/ar_content.py"
+      - "scripts/testing/seed_e2e.py"
+      - "scripts/servers/run_admin_test_server.py"
       - ".github/workflows/admin-frontend.yml"
   pull_request:
     branches: [main, develop]
@@ -28,6 +30,8 @@ on:
       - "app/api/routes/rotation.py"
       - "app/services/video_scheduler.py"
       - "app/schemas/ar_content.py"
+      - "scripts/testing/seed_e2e.py"
+      - "scripts/servers/run_admin_test_server.py"
       - ".github/workflows/admin-frontend.yml"
 
 defaults:
@@ -121,6 +125,15 @@ jobs:
           set +a
           alembic upgrade head
 
+      - name: Seed deterministic E2E fixtures
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          set -a
+          . ./.env.test
+          set +a
+          python scripts/testing/seed_e2e.py
+
       - name: Start disposable admin server
         working-directory: ${{ github.workspace }}
         run: |
@@ -161,17 +174,26 @@ jobs:
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             http://127.0.0.1:8000/api/admin-v2/bootstrap |
             python3 -c 'import json,sys;assert json.load(sys.stdin)["flags"]["admin_v2"] is True;print("bootstrap OK")'
-          curl -fsS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-            -X POST http://127.0.0.1:8000/api/projects \
-            -d '{"company_id":1,"name":"E2E QA","status":"active"}' > /dev/null
+          curl -fsS -H "Authorization: Bearer $TOKEN" \
+            http://127.0.0.1:8000/api/admin-v2/options/companies |
+            python3 -c 'import json,sys;names={c["name"] for c in json.load(sys.stdin)["items"]};assert {"V-Portal","Other AR"} <= names, names;print("companies seeded")'
           curl -fsS -H "Authorization: Bearer $TOKEN" \
             "http://127.0.0.1:8000/api/admin-v2/options/projects?company_id=1" |
             python3 -c 'import json,sys;items=json.load(sys.stdin)["items"];assert any(p["name"]=="E2E QA" for p in items), items;print("QA project seeded")'
+          for CONTENT_ID in 1 2; do
+            curl -fsS -H "Authorization: Bearer $TOKEN" \
+              "http://127.0.0.1:8000/api/ar-content/${CONTENT_ID}" > /dev/null
+          done
+          echo "seeded AR content OK"
+          curl -fsS -X POST http://127.0.0.1:8000/api/auth/login \
+            -d username=editor1@vertexar.com -d password='Qa12345!' |
+            python3 -c 'import json,sys;assert json.load(sys.stdin)["access_token"];print("role users seeded")'
 
       - name: Playwright critical journey
         env:
           ARV_QA_BASE_URL: http://127.0.0.1:8000
           ARV_E2E_NO_SERVER: "true"
+          ARV_E2E_SKIP_SEED: "true"
         run: npm run e2e
 
       - uses: actions/upload-artifact@v4

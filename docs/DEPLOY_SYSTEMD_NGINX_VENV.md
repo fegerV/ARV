@@ -1,5 +1,8 @@
 # Production deployment: systemd + Nginx + Python venv
 
+> 2026-12-03 integration update: see [integration report](INTEGRATION_2026_12_03.md) for the new media migration, manifest/status contracts, observed checks and outstanding gates. Production rollout remains NO-GO; earlier green runs do not certify the integrated PR head. Physical checks are not marked complete.
+
+
 FastAPI runs under gunicorn/UvicornWorker from `/opt/arv/venv` on
 `127.0.0.1:8000`; Nginx terminates TLS and serves `/static/` and `/storage/`.
 Legacy `/admin` stays enabled.
@@ -28,13 +31,13 @@ Legacy `/admin` stays enabled.
 
 ## 3. Deploy
 ```bash
-sudo -u arv bash -c 'cd /opt/arv/app && git fetch && git checkout <VERIFIED_SHA>'
+sudo -u arv bash -c 'cd /opt/arv/app && git fetch && git checkout 6b563d2b53ede279d5fede3d34a0db2295a6ae65'
 sudo -u arv bash -c 'cd /opt/arv/app && source /opt/arv/venv/bin/activate && pip install --no-cache-dir -r requirements.txt'
 sudo -u arv bash -c 'cd /opt/arv/app/admin-frontend && npm ci --no-audit --no-fund && npm run check && npm test && npm run build'
 sudo -u arv bash -c 'cd /opt/arv/app && source /opt/arv/venv/bin/activate && alembic upgrade head && alembic current'
 ```
 - [ ] `static/admin-v2/index.html` exists and is non-empty (one-shot build, no watch).
-- [ ] `alembic current` shows `20261129_1000_add_analytics_event_id`.
+- [ ] `alembic current` shows `20261203_1100_creation_idempotency`.
 - [ ] `.env` copied from `.env.production.example`, every `CHANGE_ME_*` replaced.
 - [ ] `ADMIN_V2_ENABLED=true` added to the service environment only at cutover.
 

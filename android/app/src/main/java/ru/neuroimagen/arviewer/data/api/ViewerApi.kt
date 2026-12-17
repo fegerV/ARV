@@ -6,6 +6,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 import retrofit2.http.Url
 import ru.neuroimagen.arviewer.data.model.ContentCheckResponse
 import ru.neuroimagen.arviewer.data.model.DeviceDiagnosticPayload
@@ -23,7 +24,7 @@ interface ViewerApi {
     suspend fun checkContent(@Path("uniqueId") uniqueId: String): Response<ContentCheckResponse>
 
     @GET("api/viewer/ar/{uniqueId}/manifest")
-    suspend fun getManifest(@Path("uniqueId") uniqueId: String): Response<ViewerManifest>
+    suspend fun getManifest(@Path("uniqueId") uniqueId: String, @Query("observe") observe: Boolean = false): Response<ViewerManifest>
 
     @GET("api/viewer/ar/{uniqueId}/active-video")
     suspend fun getActiveVideo(@Path("uniqueId") uniqueId: String): Response<ViewerManifestVideo>

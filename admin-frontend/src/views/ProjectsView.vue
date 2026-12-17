@@ -152,7 +152,7 @@ async function confirmRemove(project: Project) {
                 <td>
                   <div class="table-actions">
                     <button v-if="session.hasPermission('project.manage')" class="icon-button" aria-label="Редактировать" @click="openEdit(project)"><Pencil :size="16" /></button>
-                    <button v-if="session.hasPermission('project.manage')" class="icon-button danger-icon" aria-label="Удалить" @click="confirmRemove(project)"><Trash2 :size="16" /></button>
+                    <button v-if="session.hasPermission('project.manage')" class="icon-button danger-icon" :disabled="remove.isPending.value" aria-label="Удалить" @click="confirmRemove(project)"><Trash2 :size="16" /></button>
                   </div>
                 </td>
               </tr>

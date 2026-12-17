@@ -226,14 +226,17 @@ async def save_uploaded_video(upload_file: UploadFile, destination_path: Path) -
     """
     # Ensure parent directory exists
     destination_path.parent.mkdir(parents=True, exist_ok=True)
-    
-    # Check file size during upload
+
+    # Check file size during upload. Write to a sibling temp file and replace
+    # the destination only after the whole file passed validation.
+    from uuid import uuid4
+
+    temp_path = destination_path.with_name(f".{destination_path.name}.{uuid4().hex}.part")
     total_size = 0
-    
     too_large = False
 
     try:
-        with destination_path.open("wb") as f:
+        with temp_path.open("wb") as f:
             while chunk := await upload_file.read(1024 * 1024):  # 1MB chunks
                 total_size += len(chunk)
                 if total_size > MAX_VIDEO_SIZE:
@@ -247,21 +250,18 @@ async def save_uploaded_video(upload_file: UploadFile, destination_path: Path) -
                     break
                 f.write(chunk)
         if too_large:
-            if destination_path.exists():
-                destination_path.unlink()
+            temp_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=413,
                 detail=f"Video file too large. Maximum size: {MAX_VIDEO_SIZE // (1024*1024)}MB"
             )
+        os.replace(temp_path, destination_path)
     except HTTPException:
+        temp_path.unlink(missing_ok=True)
         raise
     except Exception as exc:
         # Clean up partial file on error
-        if destination_path.exists() and destination_path.is_file():
-            try:
-                destination_path.unlink()
-            except Exception:
-                logger.warning("video_partial_cleanup_failed", path=str(destination_path))
+        temp_path.unlink(missing_ok=True)
         logger.error("video_save_failed", error=str(exc), path=str(destination_path))
         raise HTTPException(status_code=500, detail=f"Failed to save video file: {str(exc)}")
 

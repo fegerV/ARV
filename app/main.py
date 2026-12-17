@@ -1,9 +1,9 @@
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, ORJSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -208,13 +208,9 @@ configure_logging()
 # Initialize logger after logging is configured
 logger = structlog.get_logger()
 
-try:
-    import orjson as _orjson  # noqa: F401
-except ImportError:
-    DEFAULT_JSON_RESPONSE = JSONResponse
-    logger.warning("orjson_unavailable", fallback="JSONResponse")
-else:
-    DEFAULT_JSON_RESPONSE = ORJSONResponse
+# orjson removed: unpatched CVEs (PYSEC-2026-4403..4406), no fixed release.
+# Standard JSONResponse (stdlib json via FastAPI's jsonable_encoder) is used.
+DEFAULT_JSON_RESPONSE = JSONResponse
 
 # Disable OpenAPI docs in production (security best-practice)
 _docs_url = None if settings.is_production else "/docs"
@@ -508,8 +504,45 @@ os.makedirs("static", exist_ok=True)
 storage_base = Path(settings.STORAGE_BASE_PATH).resolve()
 storage_dir = str(storage_base.resolve())
 
-# Mount StaticFiles for storage
-app.mount("/storage", StaticFiles(directory=storage_dir), name="storage")
+# Tenant media is served ONLY through the signed route below.  A raw
+# StaticFiles mount exposed every company's /storage/... file to anyone who
+# could guess a path; unsigned legacy links must not bypass authorization.
+# Nginx mirrors the same check via auth_request (deploy/nginx/arv.conf).
+@app.api_route("/storage/{file_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+async def serve_signed_storage_file(request: Request, file_path: str):
+    """Serve a local storage file after verifying its HMAC signature.
+
+    Supports HTTP Range via ``FileResponse`` so ``<video>`` seeking works.
+    """
+    from app.utils.signed_urls import normalize_storage_path, verify_storage_signature
+
+    try:
+        relative_path = normalize_storage_path(file_path)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    exp = request.query_params.get("exp")
+    sig = request.query_params.get("sig")
+    if not verify_storage_signature(relative_path, exp, sig):
+        raise HTTPException(status_code=403, detail="Invalid or expired media signature")
+
+    base = Path(settings.STORAGE_BASE_PATH).resolve()
+    target = (base / relative_path).resolve()
+    if target != base and base not in target.parents:
+        raise HTTPException(status_code=404, detail="File not found")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    return FileResponse(
+        target,
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# Public application assets only; tenant media lives under /storage above.
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 logger.info("storage_mounted", storage_dir=storage_dir)

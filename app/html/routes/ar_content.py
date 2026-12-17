@@ -50,15 +50,15 @@ _URL_FIELDS = (
 
 
 def _resolve_yadisk_urls(data: dict, company_id=None) -> dict:
-    """Replace ``yadisk://`` references with admin-proxy URLs in-place.
+    """Rewrite stored media URLs in-place into fetchable signed URLs.
 
-    Converts fields like ``photo_url``, ``video_url``, etc. from the internal
-    ``yadisk://relative/path`` format to ``/api/storage/yd-file?path=…&company_id=…``
-    so that browsers can fetch the resources via the streaming proxy endpoint.
+    ``yadisk://`` references become signed ``/api/storage/yd-file`` proxy
+    URLs and local ``/storage/...`` URLs receive a path-bound HMAC signature,
+    so templates never emit unsigned legacy media links.
     """
     for field in _URL_FIELDS:
         value = data.get(field)
-        if value and str(value).startswith("yadisk://"):
+        if value:
             data[field] = storage_url(value, company_id)
     return data
 

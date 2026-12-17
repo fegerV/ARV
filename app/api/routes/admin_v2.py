@@ -43,6 +43,7 @@ from app.schemas.settings import (
 )
 from app.services.settings_service import SettingsService
 from app.services.video_scheduler import get_active_video, playback_explanations
+from app.utils.signed_urls import sign_media_fields, sign_media_url
 
 router = APIRouter(dependencies=[Depends(require_admin_v2_access)])
 
@@ -277,7 +278,10 @@ async def dashboard(
             "trend": trend,
         },
         "backup": backup,
-        "recent_content": [dict(row) for row in recent],
+        "recent_content": [
+            sign_media_fields(dict(row), ("thumbnail_url", "photo_url"))
+            for row in recent
+        ],
     }
 
 
@@ -470,17 +474,20 @@ async def global_search(
             {"id": row.id, "name": row.name, "company_id": row.company_id} for row in projects
         ],
         "content": [
-            {
-                "id": row["id"],
-                "order_number": row["order_number"],
-                "customer_name": row["customer_name"],
-                "customer_phone": row["customer_phone"],
-                "customer_email": row["customer_email"],
-                "status": row["status"],
-                "marker_status": row["marker_status"],
-                "thumbnail_url": row["thumbnail_url"],
-                "photo_url": row["photo_url"],
-            }
+            sign_media_fields(
+                {
+                    "id": row["id"],
+                    "order_number": row["order_number"],
+                    "customer_name": row["customer_name"],
+                    "customer_phone": row["customer_phone"],
+                    "customer_email": row["customer_email"],
+                    "status": row["status"],
+                    "marker_status": row["marker_status"],
+                    "thumbnail_url": row["thumbnail_url"],
+                    "photo_url": row["photo_url"],
+                },
+                ("thumbnail_url", "photo_url"),
+            )
             for row in content
         ],
     }
@@ -610,8 +617,8 @@ async def list_videos(
             "customer_name": content.customer_name if content else None,
             "company_id": content.company_id if content else None,
             "filename": video.filename,
-            "preview_url": video.preview_url,
-            "video_url": video.video_url,
+            "preview_url": sign_media_url(video.preview_url),
+            "video_url": sign_media_url(video.video_url),
             "duration": video.duration,
             "width": video.width,
             "height": video.height,
@@ -776,84 +783,58 @@ async def calendar_events(
 @router.get("/analytics/device-compatibility")
 async def device_compatibility(
     days: int = Query(30, ge=1, le=365),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
+    app_version: str | None = None,
+    android_version: str | None = None,
+    device_model: str | None = None,
 ) -> dict:
-    """Device compatibility stats counted by unique installation_id.
-
-    Events and installations are reported separately: repeated checks from one
-    installation must not inflate installation counts. UNKNOWN stays distinct
-    from confirmed UNSUPPORTED.
-    """
-    del current_user
+    """Global diagnostics: latest check per installation, aggregated in SQL."""
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
-    rows = (await db.execute(
-        select(DeviceDiagnostic).where(DeviceDiagnostic.created_at >= since)
-    )).scalars().all()
+    filters = [DeviceDiagnostic.created_at >= since]
+    for column, value in ((DeviceDiagnostic.app_version, app_version),
+                          (DeviceDiagnostic.android_version, android_version),
+                          (DeviceDiagnostic.device_model, device_model)):
+        if value is not None:
+            filters.append(column == value)
+    ranked = select(
+        DeviceDiagnostic.installation_id, DeviceDiagnostic.arcore_check,
+        func.row_number().over(partition_by=DeviceDiagnostic.installation_id,
+                               order_by=(DeviceDiagnostic.created_at.desc(), DeviceDiagnostic.id.desc())).label("position"),
+    ).where(*filters, DeviceDiagnostic.event_type == "arcore_check").subquery()
+    latest = select(ranked.c.arcore_check, func.count()).where(ranked.c.position == 1).group_by(ranked.c.arcore_check)
+    counts = dict((await db.execute(latest)).all())
+    states = ("SUPPORTED_INSTALLED", "SUPPORTED_NOT_INSTALLED", "SUPPORTED_APK_TOO_OLD",
+              "UNSUPPORTED_DEVICE_NOT_CAPABLE", "UNKNOWN_CHECKING", "UNKNOWN_TIMED_OUT", "UNKNOWN_ERROR")
+    by_state = {state: counts.get(state, 0) for state in states}
+    by_state["UNKNOWN_ERROR"] += sum(count for state, count in counts.items() if state not in states)
+    supported = sum(by_state[state] for state in states if state.startswith("SUPPORTED"))
+    known = supported + by_state["UNSUPPORTED_DEVICE_NOT_CAPABLE"]
+    events, installations = (await db.execute(select(
+        func.count(DeviceDiagnostic.id), func.count(func.distinct(DeviceDiagnostic.installation_id)),
+    ).where(*filters))).one()
 
-    def installations_where(*conditions) -> int:
-        ids = {row.installation_id for row in rows if all(condition(row) for condition in conditions)}
-        return len(ids)
+    async def groups(column, label):
+        rows = (await db.execute(select(column, func.count(func.distinct(DeviceDiagnostic.installation_id)).label("n"))
+            .where(*filters, column.is_not(None)).group_by(column).order_by(desc("n"), column).limit(10))).all()
+        return [{label: value, "installations": count} for value, count in rows]
 
-    checks = [row for row in rows if row.event_type == "arcore_check"]
-    states = (
-        "SUPPORTED_INSTALLED", "SUPPORTED_NOT_INSTALLED", "SUPPORTED_APK_TOO_OLD",
-        "UNSUPPORTED_DEVICE_NOT_CAPABLE", "UNKNOWN_CHECKING", "UNKNOWN_TIMED_OUT",
-        "UNKNOWN_ERROR",
-    )
-    supported_ids = {
-        row.installation_id for row in checks
-        if row.arcore_check and row.arcore_check.startswith("SUPPORTED")
-    }
-    checked_ids = {row.installation_id for row in checks}
-
+    history = dict((await db.execute(select(DeviceDiagnostic.arcore_check, func.count())
+        .where(*filters, DeviceDiagnostic.event_type == "arcore_check").group_by(DeviceDiagnostic.arcore_check))).all())
+    sessions = dict((await db.execute(select(DeviceDiagnostic.arcore_session_result,
+        func.count(func.distinct(DeviceDiagnostic.installation_id))).where(*filters)
+        .group_by(DeviceDiagnostic.arcore_session_result))).all())
     return {
-        "days": days,
-        "events_total": len(rows),
-        "installations_total": len({row.installation_id for row in rows}),
-        "checked_installations": len(checked_ids),
-        "supported_installations": len(supported_ids),
-        "supported_percent": round(100.0 * len(supported_ids) / len(checked_ids), 1) if checked_ids else 0.0,
-        "by_state": {
-            state: installations_where(lambda row, s=state: row.arcore_check == s)
-            for state in states
-        },
-        "top_models": [
-            {"model": model, "installations": count}
-            for model, count in sorted(
-                _count_installations_by(rows, lambda row: row.device_model).items(),
-                key=lambda item: (-item[1], item[0]),
-            )[:10]
-        ],
-        "android_versions": [
-            {"version": version, "installations": count}
-            for version, count in sorted(
-                _count_installations_by(rows, lambda row: row.android_version).items(),
-                key=lambda item: (-item[1], item[0]),
-            )[:10]
-        ],
-        "app_versions": [
-            {"version": version, "installations": count}
-            for version, count in sorted(
-                _count_installations_by(rows, lambda row: row.app_version).items(),
-                key=lambda item: (-item[1], item[0]),
-            )[:10]
-        ],
-        "session_results": {
-            result: installations_where(lambda row, r=result: row.arcore_session_result == r)
-            for result in ("SUCCESS", "FAILED")
-        },
+        "days": days, "events_total": events, "installations_total": installations,
+        "checked_installations": sum(by_state.values()), "supported_installations": supported,
+        "support_denominator": known, "unknown_installations": sum(by_state.values()) - known,
+        "supported_percent": round(100.0 * supported / known, 1) if known else 0.0,
+        "by_state": by_state, "historical_check_events": {str(k): v for k, v in history.items()},
+        "top_models": await groups(DeviceDiagnostic.device_model, "model"),
+        "android_versions": await groups(DeviceDiagnostic.android_version, "version"),
+        "app_versions": await groups(DeviceDiagnostic.app_version, "version"),
+        "session_results": {state: sessions.get(state, 0) for state in ("SUCCESS", "FAILED")},
     }
-
-
-def _count_installations_by(rows, key) -> dict:
-    result: dict = {}
-    for row in rows:
-        value = key(row)
-        if not value:
-            continue
-        result.setdefault(value, set()).add(row.installation_id)
-    return {value: len(ids) for value, ids in result.items()}
 
 
 @router.get("/settings")
@@ -1023,7 +1004,15 @@ async def analytics(
         )
         if fallback_scope is not None:
             fallback_stmt = fallback_stmt.where(fallback_scope)
-        top_content = [dict(row) for row in (await db.execute(fallback_stmt)).mappings().all()]
+        top_content = [
+            sign_media_fields(dict(row), ("thumbnail_url", "photo_url"))
+            for row in (await db.execute(fallback_stmt)).mappings().all()
+        ]
+
+    top_content = [
+        sign_media_fields(item, ("thumbnail_url", "photo_url"))
+        for item in top_content
+    ]
 
     daily_map = {_day_key(row["day"]): row["views"] for row in daily_rows}
     daily = [

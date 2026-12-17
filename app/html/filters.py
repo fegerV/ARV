@@ -21,12 +21,13 @@ def datetime_format(env, value, fmt="%d.%m.%Y %H:%M"):
 
 
 def storage_url(url: str, company_id=None) -> str:
-    """Convert ``yadisk://…`` references to signed admin-proxy URLs.
+    """Convert stored media references to browser-fetchable URLs.
 
-    Regular (local) URLs are returned as-is.  ``yadisk://relative/path``
-    is rewritten to a signed ``/api/storage/yd-file`` URL so the browser
-    can fetch the file via the streaming proxy without being able to read
-    arbitrary files.
+    * ``yadisk://relative/path`` is rewritten to a signed
+      ``/api/storage/yd-file`` proxy URL (requires *company_id*).
+    * Local ``/storage/...`` URLs are signed with a path-bound HMAC so the
+      browser can fetch them while unsigned legacy links are rejected.
+    * Anything else is returned unchanged.
     """
     if not url:
         return url or ""
@@ -40,7 +41,9 @@ def storage_url(url: str, company_id=None) -> str:
         from app.utils.signed_urls import build_yd_file_url
 
         return build_yd_file_url(relative, int(company_id))
-    return url
+    from app.utils.signed_urls import sign_media_url
+
+    return sign_media_url(url) or url
 
 
 def tojson_filter(value) -> Markup:

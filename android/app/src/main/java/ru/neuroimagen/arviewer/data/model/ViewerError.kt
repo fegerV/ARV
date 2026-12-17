@@ -37,6 +37,13 @@ sealed class ViewerError(message: String? = null) : Exception(message) {
 
     /** Camera permission was not granted. */
     data object CameraPermissionDenied : ViewerError("Camera permission denied")
+
+    /**
+     * The volume cannot hold the remaining offline package. Byte counts are
+     * device-local facts, never server text, and are formatted by the UI.
+     */
+    data class Storage(val requiredBytes: Long, val availableBytes: Long) :
+        ViewerError("Not enough storage")
 }
 
 /**

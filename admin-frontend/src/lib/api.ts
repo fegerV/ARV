@@ -89,8 +89,9 @@ export function upload<T>(
   path: string,
   method: string,
   data: FormData,
-  onProgress: (percent: number) => void,
+  onProgress: (percent: number, received?: number, total?: number) => void,
   timeoutMs = 120_000,
+  idempotencyKey?: string,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
@@ -98,10 +99,12 @@ export function upload<T>(
     xhr.withCredentials = true
     xhr.timeout = timeoutMs
     xhr.setRequestHeader('Accept', 'application/json')
+    if (idempotencyKey) xhr.setRequestHeader('Idempotency-Key', idempotencyKey)
     const token = cookie('csrf_token')
     if (token) xhr.setRequestHeader('X-CSRF-Token', token)
     xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
+      onProgress(event.lengthComputable ? Math.round((event.loaded / event.total) * 100) : 0,
+        event.loaded, event.lengthComputable ? event.total : undefined)
     })
     xhr.addEventListener('load', () => {
       let payload: unknown = null

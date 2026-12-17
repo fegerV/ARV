@@ -37,8 +37,16 @@ object ViewerErrorMessages {
         is ViewerError.ArCoreSdkTooOld -> UserMessage(R.string.error_arcore_sdk_too_old)
         is ViewerError.ArCoreSessionFailed -> UserMessage(R.string.error_arcore_session)
         is ViewerError.CameraPermissionDenied -> UserMessage(R.string.error_camera_required)
+        is ViewerError.Storage -> UserMessage(
+            R.string.error_storage_insufficient,
+            listOf(megabytes(error.requiredBytes), megabytes(error.availableBytes)),
+        )
         null -> UserMessage(R.string.error_unknown)
     }
+
+    /** One decimal is enough for a storage hint; the unit stays in the string. */
+    private fun megabytes(bytes: Long): String =
+        String.format(java.util.Locale.US, "%.1f", bytes / (1024.0 * 1024.0))
 
     /**
      * Whether the error is retryable (user can tap "Retry").

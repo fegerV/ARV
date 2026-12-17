@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AtSign, Building2, CalendarDays, FolderKanban, Hash, Mail, Phone, User } from '@lucide/vue'
 
+import StatusBadge from '@/components/StatusBadge.vue'
 import { copyText } from '@/lib/clipboard'
 import { formatDate } from '@/lib/format'
 import type { ARContent } from '@/types'
@@ -26,7 +27,7 @@ defineProps<{ content: ARContent }>()
       </div>
       <div class="detail-item">
         <span><AtSign :size="13" /> Статус</span>
-        <strong>{{ content.status }}</strong>
+        <StatusBadge :status="content.status" />
       </div>
     </div>
   </section>

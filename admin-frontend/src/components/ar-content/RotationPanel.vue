@@ -240,7 +240,7 @@ function save() {
 
     <div v-if="schedule" class="card-body rotation-calendar">
       <div class="card-header compact-header">
-        <div><h3><CalendarRange :size="16" /> Календарь показов</h3><p>Плав на выбранный месяц</p></div>
+        <div><h3><CalendarRange :size="16" /> Календарь показов</h3><p>План на выбранный месяц</p></div>
         <input class="field" type="month" :value="month" @change="emit('month', ($event.target as HTMLInputElement).value)" />
       </div>
       <div class="calendar-grid">

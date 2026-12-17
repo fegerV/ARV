@@ -19,5 +19,7 @@ data class ViewerManifest(
     @SerializedName("marker_size_bytes") val markerSizeBytes: Long? = null,
     @SerializedName("marker_checksum") val markerChecksum: String? = null,
     @SerializedName("next_change_at") val nextChangeAt: String? = null,
-    @SerializedName("offline_valid_until") val offlineValidUntil: String? = null
+    @SerializedName("offline_valid_until") val offlineValidUntil: String? = null,
+    // Local immutable generation. Null preserves the 1.1.0 on-disk layout.
+    @SerializedName("local_generation") val localGeneration: String? = null
 )

@@ -13,6 +13,7 @@ import { confirm, toast } from '@/composables/useFeedback'
 import { useListState } from '@/composables/useListState'
 import { api, query } from '@/lib/api'
 import { formatBytes, formatDate } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import { useSessionStore } from '@/stores/session'
 import type { Paginated, VideoLibraryItem } from '@/types'
 
@@ -97,7 +98,7 @@ async function removeVideo(item: VideoLibraryItem) {
         <div class="video-library">
           <article v-for="item in items" :key="item.id" class="video-card">
             <div class="video-card-preview">
-              <img v-if="item.preview_url" :src="item.preview_url" :alt="item.filename" />
+              <img v-if="item.preview_url" :src="item.preview_url" :alt="item.filename" @error="onPreviewError" />
               <Film v-else :size="32" />
               <span v-if="item.is_active" class="video-card-active">Активная история</span>
             </div>

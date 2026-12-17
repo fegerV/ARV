@@ -1,30 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { apiPatch, apiPost, login } from './helpers'
 
 const repoRoot = path.resolve(process.cwd(), '..')
 
-async function csrf(page: Page): Promise<string> {
-  const cookies = await page.context().cookies()
-  return cookies.find((cookie) => cookie.name === 'csrf_token')?.value || ''
-}
-
-async function apiPost(page: Page, url: string, options: Parameters<APIRequestContext['post']>[1] = {}) {
-  return page.request.post(url, {
-    ...options,
-    headers: {
-      ...(options.headers || {}),
-      'X-CSRF-Token': await csrf(page),
-    },
-  })
-}
-
 test('administrator cycle: login → create → QR → manifest → new story → old QR', async ({ page }) => {
-  await page.goto('/admin/login')
-  await page.locator('#email').fill('admin@vertexar.com')
-  await page.locator('#password').fill('admin123')
-  await page.locator('form button[type="submit"], form input[type="submit"]').first().click()
-  await expect(page).toHaveURL(/\/admin-v2|\/admin\/?$/)
+  await login(page)
 
   await page.goto('/admin-v2')
   await expect(page.locator('main h1')).toContainText('Панель управления')
@@ -54,7 +36,7 @@ test('administrator cycle: login → create → QR → manifest → new story �
   await page.locator('input[type="file"][accept="image/jpeg,image/png"]').setInputFiles(photoPath)
   await expect(page.locator('.upload-zone').first().locator('strong')).toContainText('valid_test_image.png')
   await page.locator('input[type="file"][accept="video/mp4,video/webm,video/quicktime"][multiple]').setInputFiles(videoPath)
-  await expect(page.locator('.media-check strong')).toContainText('test_video.mp4')
+  await expect(page.getByTestId('video-check-name')).toContainText('test_video.mp4')
   await expect(page.locator('.text-error')).toHaveCount(0)
 
   await page.locator('input[placeholder="Необязательно"]').fill('Playwright QA')
@@ -106,8 +88,7 @@ test('administrator cycle: login → create → QR → manifest → new story �
 
   // Additional uploads start disabled. Enable this story for scheduling while
   // retaining the original default, so only the date rule selects the new one.
-  const enabled = await page.request.patch(`/api/videos/ar-content/${content.id}/videos/${newVideo.id}/active`, {
-    headers: { 'X-CSRF-Token': await csrf(page) },
+  const enabled = await apiPatch(page, `/api/videos/ar-content/${content.id}/videos/${newVideo.id}/active`, {
     data: { is_active: true },
   })
   expect(enabled.ok(), await enabled.text()).toBeTruthy()

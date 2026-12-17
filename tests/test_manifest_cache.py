@@ -3,6 +3,16 @@ import pytest
 from app.services import manifest_cache
 
 
+@pytest.mark.asyncio
+async def test_cached_manifest_cannot_outlive_playback_boundary(monkeypatch):
+    import json
+    class Redis:
+        async def get(self, key):
+            return json.dumps({"next_change_at": "2000-01-01T00:00:00+00:00"})
+    monkeypatch.setattr(manifest_cache, "redis_client", Redis())
+    assert await manifest_cache.get_manifest("id") is None
+
+
 class _FakeRedis:
     def __init__(self):
         self.deleted: list[str] = []

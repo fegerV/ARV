@@ -39,6 +39,12 @@
   .detail-refresh { display: none; }
 }
 
+@media (max-width: 900px) {
+  /* Below this width the action group may legitimately wrap under the title. */
+  .page-header { flex-wrap: wrap; align-items: flex-start; }
+  .page-actions { flex: 1 1 100%; flex-wrap: wrap; }
+}
+
 @media (max-width: 560px) {
   .stat-grid { grid-template-columns: 1fr; }
   .page-header { align-items: stretch; flex-direction: column; }

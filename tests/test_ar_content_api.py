@@ -306,3 +306,35 @@ class _FakeDb:
 
     async def execute(self, _stmt):
         return _FakeScalarResult(self.execute_result)
+
+
+def test_ar_content_with_links_accepts_rows_without_media_urls():
+    """A row whose QR/photo/video URL is still NULL must serialise, not 500.
+
+    The columns are nullable, so the response schema has to allow None; making
+    them required turned a partially generated record into a server error on
+    the detail page.
+    """
+    from app.schemas.ar_content import ARContentWithLinks
+
+    now = datetime.now(timezone.utc)
+    payload = ARContentWithLinks.model_validate(SimpleNamespace(
+        id=1,
+        order_number="ORD-20261203-0001",
+        company_id=1,
+        project_id=1,
+        qr_code_url=None,
+        photo_url=None,
+        thumbnail_url=None,
+        video_url=None,
+        views_count=0,
+        status="pending",
+        created_at=now,
+        updated_at=now,
+        videos=[],
+        active_video=None,
+    ))
+
+    assert payload.qr_code_url is None
+    assert payload.photo_url is None
+    assert payload.video_url is None

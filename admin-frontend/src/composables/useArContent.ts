@@ -119,7 +119,7 @@ export function useArContent(id: Ref<number>) {
     regenerateThumbnail: (videoId: number) => run(`thumb-${videoId}`, 'Превью пересоздаётся', () =>
       api(`/api/videos/${videoId}/regenerate-thumbnail`, { method: 'POST' })),
     deleteVideo: (videoId: number) => run(`delete-video-${videoId}`, 'Видео удалено', () =>
-      api(`/api/videos/videos/${videoId}`, { method: 'DELETE' })),
+      api(`/api/videos/videos/${videoId}?force=true`, { method: 'DELETE' })),
     regenerateMedia: () => run('regenerate-media', 'Медиа пересоздаётся', () =>
       api(`/api/ar-content/${id.value}/regenerate-media`, { method: 'POST' })),
     saveRotation: (payload: Partial<RotationSchedule>) => run('save-rotation', 'Ротация сохранена', () =>

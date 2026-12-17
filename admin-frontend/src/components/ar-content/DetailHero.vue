@@ -7,6 +7,7 @@ import {
 import StatusBadge from '@/components/StatusBadge.vue'
 import { copyText, absoluteUrl } from '@/lib/clipboard'
 import { formatDate, formatNumber } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import type { ARContent } from '@/types'
 
 const props = defineProps<{
@@ -24,7 +25,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
 <template>
   <section class="card content-hero">
     <div class="hero-media">
-      <img v-if="content.thumbnail_url || content.photo_url" :src="content.thumbnail_url || content.photo_url || ''" alt="Портрет-маркер" />
+      <img v-if="content.thumbnail_url || content.photo_url" :src="content.thumbnail_url || content.photo_url || ''" alt="Портрет-маркер" @error="onPreviewError" />
       <div v-else class="media-empty"><Boxes :size="42" /></div>
       <div class="hero-media-badges">
         <StatusBadge :status="content.marker_status === 'low_quality' ? 'low_quality' : content.status" />
@@ -51,7 +52,7 @@ const publicUrl = () => absoluteUrl(props.content.public_url || props.content.un
           >
             <Archive :size="16" /> В архив
           </button>
-          <button class="button button-danger" @click="emit('remove')"><Trash2 :size="16" /> Удалить</button>
+          <button class="button button-danger" :disabled="busy === 'delete-content'" @click="emit('remove')"><Trash2 :size="16" /> Удалить</button>
         </div>
       </div>
 

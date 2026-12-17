@@ -79,7 +79,7 @@ async def _get_html_session_timeout_minutes(db: AsyncSession) -> int:
 
 
 @router.get("/admin/login", response_class=HTMLResponse)
-@limiter.limit("5/minute")
+@limiter.limit("30/minute")
 async def admin_login_page(request: Request):
     """Admin login page."""
     requested_next = request.query_params.get("next")
@@ -124,7 +124,7 @@ async def login_form_get():
 
 
 @router.post("/admin/login-form", response_class=HTMLResponse)
-@limiter.limit("10/minute")
+@limiter.limit("30/minute")
 async def login_form(
     request: Request,
     username: str = Form(...),

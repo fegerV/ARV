@@ -7,7 +7,7 @@
 .hero-media-badges { position: absolute; bottom: 14px; left: 14px; display: flex; flex-wrap: wrap; gap: 7px; }
 .hero-pill { padding: 5px 9px; border-radius: 999px; background: rgba(8,13,24,.75); color: #dbeafe; font-size: 11px; font-weight: 700; }
 .hero-body { display: flex; min-width: 0; flex-direction: column; gap: 18px; padding: 24px 26px; }
-.hero-topline { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.hero-topline { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .hero-heading { min-width: 0; }
 .hero-back { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 700; }
 .hero-back:hover { color: var(--primary); }

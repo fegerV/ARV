@@ -2,6 +2,7 @@
 import { AlertTriangle, CheckCircle2, Image, RefreshCw, ShieldCheck, Upload } from '@lucide/vue'
 
 import StatusBadge from '@/components/StatusBadge.vue'
+import { onPreviewError } from '@/lib/media'
 import type { ARContent, MarkerValidation } from '@/types'
 
 defineProps<{
@@ -40,7 +41,7 @@ function onPhotoChange(event: Event) {
     <div class="card-body marker-layout">
       <div v-if="photoBusy" class="progress marker-progress"><span :style="{ width: `${photoProgress}%` }" /></div>
       <div class="marker-preview">
-        <img v-if="content.marker_url || content.photo_url" :src="content.marker_url || content.photo_url || ''" alt="AR-маркер" />
+        <img v-if="content.marker_url || content.photo_url" :src="content.marker_url || content.photo_url || ''" alt="AR-маркер" @error="onPreviewError" />
         <div v-else class="media-empty"><Image :size="34" /></div>
       </div>
 

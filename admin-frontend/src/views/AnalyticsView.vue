@@ -12,7 +12,11 @@ import StatCard from '@/components/StatCard.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import { api, query } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
+import { onPreviewError } from '@/lib/media'
 import type { AnalyticsData } from '@/types'
+import { useSessionStore } from '@/stores/session'
+
+const session = useSessionStore()
 
 const days = ref(30)
 const analytics = useQuery({
@@ -28,6 +32,8 @@ interface DeviceCompatibility {
   checked_installations: number
   supported_installations: number
   supported_percent: number
+  support_denominator: number
+  unknown_installations: number
   by_state: Record<string, number>
   top_models: Array<{ model: string; installations: number }>
   android_versions: Array<{ version: string; installations: number }>
@@ -36,6 +42,7 @@ interface DeviceCompatibility {
 }
 
 const deviceCompatibility = useQuery({
+  enabled: computed(() => session.isSuperAdmin),
   queryKey: computed(() => ['device-compatibility', days.value]),
   queryFn: () => api<DeviceCompatibility>(`/api/admin-v2/analytics/device-compatibility${query({ days: days.value })}`),
   staleTime: 60_000,
@@ -195,7 +202,7 @@ function exportCsv() {
         <div v-else class="top-content-grid">
           <RouterLink v-for="(item, index) in data.top_content" :key="item.id" :to="`/content/${item.id}`">
             <span class="content-rank">{{ index + 1 }}</span>
-            <span class="content-thumb"><img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" /></span>
+            <span class="content-thumb"><img v-if="item.thumbnail_url || item.photo_url" :src="item.thumbnail_url || item.photo_url || ''" alt="" @error="onPreviewError" /></span>
             <span class="content-copy">
               <strong>{{ item.order_number }}</strong>
               <small>{{ item.company_name || `Компания #${item.company_id}` }}</small>
@@ -206,11 +213,11 @@ function exportCsv() {
       </section>
     </template>
 
-    <section class="card device-compat">
+    <section v-if="session.isSuperAdmin" class="card device-compat">
       <div class="card-header">
         <div>
           <h2><Smartphone :size="18" /> Совместимость устройств</h2>
-          <p>Диагностика V-Portal до сканирования QR. Установки считаются по уникальному installation_id.</p>
+          <p>Последняя проверка каждой установки за выбранный период. Доступно суперадминистратору.</p>
         </div>
       </div>
       <PageState
@@ -220,6 +227,7 @@ function exportCsv() {
         @retry="deviceCompatibility.refetch()"
       />
       <template v-else-if="devices">
+        <p class="muted">Доля поддержки рассчитана среди {{ devices.support_denominator }} установок с известным результатом. Не определено: {{ devices.unknown_installations }}.</p>
         <div class="stat-grid">
           <StatCard label="Проверено установок" :value="formatNumber(devices.checked_installations)" :icon="Smartphone" />
           <StatCard label="С поддержкой ARCore" :value="`${devices.supported_percent}%`" :icon="Users" />

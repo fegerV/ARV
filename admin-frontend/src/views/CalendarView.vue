@@ -14,10 +14,10 @@ const today = new Date().toISOString().slice(0, 10)
 const inWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
 const from = ref(today)
 const to = ref(inWeek)
-const contentId = ref('')
 const projectId = ref('')
 const timezone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
-const applied = ref({ from: today, to: inWeek, content_id: '', project_id: '', timezone: timezone.value })
+const applied = ref({ from: today, to: inWeek, project_id: '', timezone: timezone.value })
+const rangeError = ref('')
 
 const projects = useQuery({
   queryKey: ['calendar-projects'],
@@ -47,11 +47,18 @@ const warningCount = computed(() =>
 )
 
 function apply() {
-  if (from.value > to.value) return
+  if (!from.value || !to.value) {
+    rangeError.value = 'Укажите обе даты периода'
+    return
+  }
+  if (from.value > to.value) {
+    rangeError.value = 'Дата начала позже даты окончания — период не применён'
+    return
+  }
+  rangeError.value = ''
   applied.value = {
     from: from.value,
     to: to.value,
-    content_id: contentId.value,
     project_id: projectId.value,
     timezone: timezone.value || 'UTC',
   }
@@ -60,9 +67,9 @@ function apply() {
 function reset() {
   from.value = today
   to.value = inWeek
-  contentId.value = ''
   projectId.value = ''
   timezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  rangeError.value = ''
   apply()
 }
 </script>
@@ -78,8 +85,8 @@ function reset() {
     </PageHeader>
 
     <div class="toolbar">
-      <label class="form-group"><span>С</span><input v-model="from" class="field" type="date" /></label>
-      <label class="form-group"><span>По</span><input v-model="to" class="field" type="date" /></label>
+      <label class="form-group"><span>С</span><input v-model="from" class="field" type="date" @input="rangeError = ''" /></label>
+      <label class="form-group"><span>По</span><input v-model="to" class="field" type="date" @input="rangeError = ''" /></label>
       <label class="form-group"><span>Проект</span>
         <select v-model="projectId" class="field">
           <option value="">Все проекты</option>
@@ -90,10 +97,12 @@ function reset() {
       <button class="button button-primary" type="button" @click="apply"><CalendarDays :size="15" /> Показать</button>
     </div>
 
+    <p v-if="rangeError" class="alert alert-error" role="alert"><AlertTriangle :size="15" /> {{ rangeError }}</p>
     <p v-if="warningCount" class="alert alert-warning"><AlertTriangle :size="15" /> {{ warningCount }} событий с предупреждениями: конфликтующие окна или истекающая подписка.</p>
 
     <section class="card">
-      <PageState v-if="events.isError.value" :error="events.error.value?.message" @retry="events.refetch()" />
+      <PageState v-if="events.isLoading.value" loading />
+      <PageState v-else-if="events.isError.value" :error="events.error.value?.message" @retry="events.refetch()" />
       <PageState
         v-else-if="!events.isLoading.value && !grouped.length"
         empty

@@ -1,7 +1,30 @@
 from typing import Optional, Dict, Any, List
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, EmailStr
+from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_serializer
 from app.enums import ArContentStatus
+from app.utils.signed_urls import sign_media_url
+
+
+class _SignedMediaUrlsMixin(BaseModel):
+    """Sign local ``/storage/...`` media URLs on serialization.
+
+    The database keeps canonical unsigned URLs; only responses handed to
+    browsers/clients carry a path-bound HMAC signature.
+    """
+
+    @field_serializer(
+        "photo_url",
+        "video_url",
+        "thumbnail_url",
+        "qr_code_url",
+        "marker_url",
+        "preview_url",
+        "marker_image_url",
+        "image_url",
+        check_fields=False,
+    )
+    def _serialize_media_url(self, value):
+        return sign_media_url(value)
 
 
 class ArContentCreate(BaseModel):
@@ -38,7 +61,7 @@ class VideoResponse(BaseModel):
     created_at: datetime
 
 
-class ArContentResponse(BaseModel):
+class ArContentResponse(_SignedMediaUrlsMixin):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -101,7 +124,7 @@ class ARContentList(BaseModel):
     total_pages: int = Field(..., description="Total number of pages")
 
 
-class ARContentCreateResponse(BaseModel):
+class ARContentCreateResponse(_SignedMediaUrlsMixin):
     """Schema for AR content creation response."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -116,7 +139,7 @@ class ARContentCreateResponse(BaseModel):
     photo_analysis: dict[str, Any] | None = None
 
 
-class ARContentWithLinks(BaseModel):
+class ARContentWithLinks(_SignedMediaUrlsMixin):
     """Schema for AR content with additional links"""
     id: int
     order_number: str
@@ -132,10 +155,13 @@ class ARContentWithLinks(BaseModel):
     customer_email: str | None = None
     duration_years: int | None = None
 
-    qr_code_url: str
-    photo_url: str
+    # These three are nullable columns: QR generation or media regeneration can
+    # legitimately leave them empty. Requiring a string here turned such rows
+    # into a 500 on the detail page instead of a page with missing media.
+    qr_code_url: str | None = None
+    photo_url: str | None = None
     thumbnail_url: str | None = None  # Thumbnail URL for photo preview
-    video_url: str
+    video_url: str | None = None
     views_count: int
     status: str
     created_at: datetime

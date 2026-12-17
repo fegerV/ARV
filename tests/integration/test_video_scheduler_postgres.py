@@ -22,6 +22,7 @@ from app.models.company import Company
 from app.models.project import Project
 from app.models.video import Video
 from app.models.video_schedule import VideoSchedule
+from app.models.video_rotation_schedule import VideoRotationSchedule
 from app.services import video_scheduler
 
 PG_URL = os.getenv("TEST_DATABASE_URL")
@@ -83,6 +84,27 @@ async def _add_window(session, video_id, start, end, status="active"):
         video_id=video_id, start_time=start, end_time=end,
         status=status,
     ))
+
+
+@pytest.mark.asyncio
+async def test_next_boundary_uses_timezone_windows_and_expiry_without_mutation(pg_factory, monkeypatch):
+    async def configured_zone(_db):
+        return "Europe/Berlin"
+    monkeypatch.setattr(video_scheduler, "resolve_playback_timezone", configured_zone)
+    async with pg_factory() as session:
+        await _add_video(session, 30)
+        session.add(VideoRotationSchedule(ar_content_id=1, rotation_type="weekly_cycle",
+            video_sequence=[30], is_active=True))
+        await session.commit()
+        # DST starts today: next local midnight is 22:00 UTC, not 23:00.
+        boundary = await video_scheduler.next_playback_boundary(1, session, NOW + timedelta(days=30), NOW)
+        assert boundary == datetime(2026, 3, 29, 22, tzinfo=timezone.utc)
+        await _add_window(session, 30, NOW + timedelta(hours=1), NOW + timedelta(hours=2))
+        await session.commit()
+        assert await video_scheduler.next_playback_boundary(1, session, NOW + timedelta(days=30), NOW) == NOW + timedelta(hours=1)
+        assert await video_scheduler.next_playback_boundary(1, session, NOW + timedelta(minutes=10), NOW) == NOW + timedelta(minutes=10)
+        content = await session.get(ARContent, 1)
+        assert content.rotation_state in (None, 0)
 
 
 @pytest.mark.asyncio
